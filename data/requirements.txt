@@ -25,4 +25,4 @@ scikit-learn==1.6.1
 scipy==1.15.2
 timm==1.0.15
 wandb==0.19.11
-cinema @ git+https://github.com/mathpluscode/CineMA.git
+git+https://github.com/mathpluscode/CineMA.git

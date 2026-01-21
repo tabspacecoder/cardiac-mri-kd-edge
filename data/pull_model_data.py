@@ -10,8 +10,8 @@ if __name__ == "__main__":
     # Load the model
 #     model = ConvUNetR.from_finetuned(
 #     repo_id="mathpluscode/CineMA",
-#     model_filename=f"finetuned/segmentation/{trained_dataset}/{trained_dataset}_{seed}.safetensors",
-#     config_filename=f"finetuned/segmentation/{trained_dataset}/config.yaml"
+#     model_filename=f"finetuned/segmentation/{trained_dataset}_{view}/{trained_dataset}_{view}_{seed}.safetensors",
+#     config_filename=f"finetuned/segmentation/{trained_dataset}_{view}/config.yaml"
 # )
 #     model.eval()
 #     model.to(device)
