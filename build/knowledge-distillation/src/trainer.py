@@ -18,7 +18,7 @@ from losses import KDLoss
 logger = get_logger(__name__)
 
 
-class KDTrainer:
+class HybridDistillationTrainer:
     """Knowledge distillation trainer orchestrating teacher-student training.
 
     Expects pre-built frozen ``teacher`` and trainable ``student`` models
