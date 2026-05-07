@@ -40,7 +40,9 @@ class DiceLoss(nn.Module):
         prediction = F.softmax(logits, dim=1)
 
         one_hot = F.one_hot(targets.long(), num_classes=self.num_classes)
-        one_hot = one_hot.permute(0, -1, *dims).float()
+        # one_hot: (B, *spatial, C) -> (B, C, *spatial)
+        n = one_hot.ndim
+        one_hot = one_hot.permute(0, n - 1, *range(1, n - 1)).float()
 
         intersection = torch.sum(prediction * one_hot, dim=dims)
         cardinality = torch.sum(prediction + one_hot, dim=dims)
