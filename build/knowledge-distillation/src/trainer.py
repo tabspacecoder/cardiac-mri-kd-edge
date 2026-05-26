@@ -11,9 +11,9 @@ from torch.utils.data import DataLoader
 from tqdm import tqdm
 
 from cinema.log import get_logger
-from args import RunConfig
-from constants import Task
-from losses import KDLoss
+from src.args import RunConfig
+from src.constants import Task
+from src.losses import KDLoss
 
 logger = get_logger(__name__)
 
