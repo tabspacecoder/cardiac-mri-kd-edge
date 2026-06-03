@@ -67,12 +67,6 @@ class HybridDistillationTrainer:
             param.requires_grad_(False)
         self.teacher.eval()
 
-        # Enable attention storage on both models
-        if hasattr(self.teacher, "encoder"):
-            self.teacher.encoder.set_store_attention(True)
-        if hasattr(self.student, "encoder"):
-            self.student.encoder.set_store_attention(True)
-
         # Multi-scale hook registries
         self._teacher_skip_outputs: list[Tensor] = []
         self._student_skip_outputs: list[Tensor] = []
@@ -80,6 +74,10 @@ class HybridDistillationTrainer:
         self._student_block_outputs: list[Tensor] = []
         self._teacher_attn_outputs: list[Tensor] = []
         self._student_attn_outputs: list[Tensor] = []
+
+        # (cinema is installed system-wide, so we can't modify its source)
+        self._patch_attention_modules(self.teacher)
+        self._patch_attention_modules(self.student)
 
         self._register_hooks()
 
@@ -147,6 +145,74 @@ class HybridDistillationTrainer:
             f"Block alignment: student {student_depth} -> "
             f"teacher {self._teacher_block_indices}"
         )
+
+    def _patch_attention_modules(self, model: nn.Module) -> None:
+        """Monkey-patch Attention.forward to expose attention weights.
+
+        The cinema package is installed system-wide, so we can't modify
+        its source. Instead we replace each Attention module's ``forward``
+        instance attribute with a wrapper that computes and stores the raw
+        attention matrix.  The wrapper accepts ``self`` explicitly because
+        it is assigned as an instance attribute (Python does *not* bind it
+        automatically in that case).
+
+        Args:
+            model: ConvUNetR model whose encoder.blocks will be patched.
+        """
+        if not hasattr(model, "encoder"):
+            return
+
+        for block in model.encoder.blocks:
+            attn = block.attn
+            # Save the original bound method so we can delegate to it.
+            _orig_forward = attn.forward
+
+            def _make_wrapped_forward(
+                orig: Any,
+                instance: nn.Module,
+            ) -> Any:
+                def wrapped(
+                    q: Tensor,
+                    k: Tensor | None = None,
+                ) -> Tensor:
+                    # ``orig`` is the original *bound* method, so we do
+                    # not need to pass ``self`` explicitly.
+                    out = orig(q, k)
+
+                    # Reconstruct attention matrix manually
+                    if k is None:
+                        k = q
+                    batch, n_q, _ch = q.shape
+                    n_k = k.shape[1]
+                    head_dim = instance.head_dim
+                    scale = head_dim**-0.5
+
+                    q_proj = (
+                        instance.q(q)
+                        .reshape(batch, n_q, instance.n_heads, head_dim)
+                        .permute(0, 2, 1, 3)
+                    )
+                    kv = (
+                        instance.kv(k)
+                        .reshape(batch, n_k, 2, instance.n_heads, head_dim)
+                        .permute(2, 0, 3, 1, 4)
+                    )
+                    k_proj, _v = kv.unbind(0)
+                    q_proj = instance.q_norm(q_proj)
+                    k_proj = instance.k_norm(k_proj)
+
+                    attn_mat = (q_proj * scale) @ k_proj.transpose(-2, -1)
+                    attn_mat = attn_mat.softmax(dim=-1)
+                    instance.attention_weights = attn_mat
+
+                    return out
+
+                return wrapped
+
+            # Assign as a plain function.  Because it lives on the
+            # *instance*, PyTorch's ``Module.__call__`` will invoke it
+            # directly as ``forward(q, k)`` (no implicit ``self``).
+            attn.forward = _make_wrapped_forward(_orig_forward, attn)
 
     def _get_skip_dims(self, model: nn.Module) -> list[int]:
         """Extract channel dimensions for each skip connection conv block.
