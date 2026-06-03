@@ -479,6 +479,10 @@ class Attention(nn.Module):
 
         self.rotary = RotaryEmbedding(self.head_dim) if rotary else None
 
+        # Attention distillation support
+        self.store_attention = False
+        self.attention_weights: torch.Tensor | None = None
+
     def forward(self, q: torch.Tensor, k: torch.Tensor | None = None) -> torch.Tensor:
         """Forward pass.
 
@@ -502,7 +506,7 @@ class Attention(nn.Module):
         if self.rotary:
             q, k = self.rotary(q, k)
 
-        if self.fused_attn:
+        if self.fused_attn and not self.store_attention:
             q = F.scaled_dot_product_attention(
                 q,
                 k,
@@ -513,6 +517,8 @@ class Attention(nn.Module):
             q = q * self.scale
             attn = q @ k.transpose(-2, -1)
             attn = attn.softmax(dim=-1)
+            if self.store_attention:
+                self.attention_weights = attn
             attn = self.attn_drop(attn)
             q = attn @ v
 
@@ -583,6 +589,11 @@ class Block(nn.Module):
             logger.error("Gradient checkpointing is not supported with dropout.")
             enable = False
         self.grad_ckpt = enable
+
+    @torch.jit.ignore
+    def set_store_attention(self, enable: bool = True) -> None:
+        """Enable attention weight storage for distillation."""
+        self.attn.store_attention = enable
 
     def path1(self, q: torch.Tensor, k: torch.Tensor | None = None) -> torch.Tensor:
         """Path 1 without drop path."""
@@ -657,6 +668,12 @@ class ViTEncoder(nn.Module):
         self.grad_ckpt = enable
         for block in self.blocks:
             block.set_grad_ckpt(enable)
+
+    @torch.jit.ignore
+    def set_store_attention(self, enable: bool = True) -> None:
+        """Enable attention weight storage for distillation."""
+        for block in self.blocks:
+            block.set_store_attention(enable)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         """Forward pass.
