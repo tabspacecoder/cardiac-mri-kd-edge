@@ -75,7 +75,6 @@ class HybridDistillationTrainer:
         self._teacher_attn_outputs: list[Tensor] = []
         self._student_attn_outputs: list[Tensor] = []
 
-        # (cinema is installed system-wide, so we can't modify its source)
         self._patch_attention_modules(self.teacher)
         self._patch_attention_modules(self.student)
 
