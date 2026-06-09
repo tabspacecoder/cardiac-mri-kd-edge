@@ -48,7 +48,7 @@ class DiceLoss(nn.Module):
         cardinality = torch.sum(prediction + one_hot, dim=dims)
         dice_score = (2.0 * intersection + self.smooth) / (cardinality + self.smooth)
 
-        return 1.0 - dice_score.mean()
+        return 1.0 - dice_score[:, 1:].mean()  # exclude class 0 (background)
 
 
 class KDLoss(nn.Module):
@@ -119,8 +119,7 @@ class KDLoss(nn.Module):
             student_vit_output.permute(0, 2, 1)[:, :, :, None, None]
         )
         proj_student = proj_student.permute(0, 2, 1, 3, 4).squeeze(-1).squeeze(-1)
-
-        feature_loss = F.mse_loss(proj_student, teacher_vit_output)
+        feature_loss = 1 - F.cosine_similarity(proj_student, teacher_vit_output, dim=-1).mean() # updated mse with the cosine similarity
 
         # Response distillation (KL-div on temperature-softened logits)
         teacher_probs = F.softmax(teacher_logits / self.temperature, dim=1)
