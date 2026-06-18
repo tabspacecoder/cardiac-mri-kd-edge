@@ -6,11 +6,11 @@ from pathlib import Path
 from typing import Any
 
 import torch
+from cinema.log import get_logger
 from torch import Tensor, nn
 from torch.utils.data import DataLoader
 from tqdm import tqdm
 
-from cinema.log import get_logger
 from src.args import RunConfig
 from src.constants import Task
 from src.losses import KDLoss
@@ -18,15 +18,16 @@ from src.losses import KDLoss
 logger = get_logger(__name__)
 
 
-class KDTrainer:
+class HybridDistillationTrainer:
     """Knowledge distillation trainer orchestrating teacher-student training.
 
     Expects pre-built frozen ``teacher`` and trainable ``student`` models
     (typically :class:`cinema.ConvUNetR` instances) and a typed
     :class:`~src.args.RunConfig`.
 
-    Hooks are registered on both models' ``encoder`` modules to capture
-    intermediate ViT outputs for feature distillation.
+    Hooks are registered on both models to capture multi-scale features
+    (skip connections, transformer blocks, and attention maps) for
+    comprehensive distillation.
     """
 
     def __init__(
@@ -66,22 +67,54 @@ class KDTrainer:
             param.requires_grad_(False)
         self.teacher.eval()
 
-        # Hooks for feature extraction
-        self._teacher_vit_output: Tensor | None = None
-        self._student_vit_output: Tensor | None = None
+        # Multi-scale hook registries
+        self._teacher_skip_outputs: list[Tensor] = []
+        self._student_skip_outputs: list[Tensor] = []
+        self._teacher_block_outputs: list[Tensor] = []
+        self._student_block_outputs: list[Tensor] = []
+        self._teacher_attn_outputs: list[Tensor] = []
+        self._student_attn_outputs: list[Tensor] = []
+
+        self._patch_attention_modules(self.teacher)
+        self._patch_attention_modules(self.student)
+
         self._register_hooks()
 
-        # Infer embedding dimensions from cls token
+        # Infer dimensions from model architectures
         teacher_embed_dim = int(self.teacher.encoder.cls_token.shape[-1])
         student_embed_dim = int(self.student.encoder.cls_token.shape[-1])
+        teacher_n_heads = int(self.teacher.encoder.blocks[0].attn.n_heads)
+        student_n_heads = int(self.student.encoder.blocks[0].attn.n_heads)
+
+        # Skip feature channel dimensions
+        teacher_skip_dims = self._get_skip_dims(self.teacher)
+        student_skip_dims = self._get_skip_dims(self.student)
+
+        # Determine spatial dimensions from primary view
+        n_dims = 3 if self.primary_view == "sax" else 2
+
+        # Depth alignment for blocks and attention
+        teacher_depth = len(self.teacher.encoder.blocks)
+        student_depth = len(self.student.encoder.blocks)
+        self._teacher_block_indices = [
+            int(i * teacher_depth // student_depth) for i in range(student_depth)
+        ]
+        self._student_block_indices = list(range(student_depth))
 
         self.kd_loss = KDLoss(
-            alpha_feat=config.alpha_feat,
+            alpha_skip=config.alpha_skip,
+            alpha_block=config.alpha_block,
+            alpha_attn=config.alpha_attn,
             alpha_resp=config.alpha_resp,
             alpha_task=config.alpha_task,
             temperature=config.temperature,
-            feature_dim_student=student_embed_dim,
-            feature_dim_teacher=teacher_embed_dim,
+            skip_dims_student=student_skip_dims,
+            skip_dims_teacher=teacher_skip_dims,
+            block_dim_student=student_embed_dim,
+            block_dim_teacher=teacher_embed_dim,
+            attn_heads_student=student_n_heads,
+            attn_heads_teacher=teacher_n_heads,
+            n_dims=n_dims,
         )
         self.kd_loss.to(self.device)
 
@@ -102,31 +135,186 @@ class KDTrainer:
         logger.info(f"Student model: {student_params:,} parameters")
         logger.info(f"Teacher model: {teacher_params:,} parameters")
         logger.info(f"Compression ratio: {teacher_params / student_params:.2f}x")
+        logger.info(
+            f"KD loss: skip={config.alpha_skip}, "
+            f"block={config.alpha_block}, attn={config.alpha_attn}, "
+            f"resp={config.alpha_resp}, task={config.alpha_task}"
+        )
+        logger.info(
+            f"Block alignment: student {student_depth} -> "
+            f"teacher {self._teacher_block_indices}"
+        )
+
+    def _patch_attention_modules(self, model: nn.Module) -> None:
+        """Monkey-patch Attention.forward to expose attention weights.
+
+        The cinema package is installed system-wide, so we can't modify
+        its source. Instead we replace each Attention module's ``forward``
+        instance attribute with a wrapper that computes and stores the raw
+        attention matrix.  The wrapper accepts ``self`` explicitly because
+        it is assigned as an instance attribute (Python does *not* bind it
+        automatically in that case).
+
+        Args:
+            model: ConvUNetR model whose encoder.blocks will be patched.
+        """
+        if not hasattr(model, "encoder"):
+            return
+
+        for block in model.encoder.blocks:
+            attn = block.attn
+            # Save the original bound method so we can delegate to it.
+            _orig_forward = attn.forward
+
+            def _make_wrapped_forward(
+                orig: Any,
+                instance: nn.Module,
+            ) -> Any:
+                def wrapped(
+                    q: Tensor,
+                    k: Tensor | None = None,
+                ) -> Tensor:
+                    # ``orig`` is the original *bound* method, so we do
+                    # not need to pass ``self`` explicitly.
+                    out = orig(q, k)
+
+                    # Reconstruct attention matrix manually
+                    if k is None:
+                        k = q
+                    batch, n_q, _ch = q.shape
+                    n_k = k.shape[1]
+                    head_dim = instance.head_dim
+                    scale = head_dim**-0.5
+
+                    q_proj = (
+                        instance.q(q)
+                        .reshape(batch, n_q, instance.n_heads, head_dim)
+                        .permute(0, 2, 1, 3)
+                    )
+                    kv = (
+                        instance.kv(k)
+                        .reshape(batch, n_k, 2, instance.n_heads, head_dim)
+                        .permute(2, 0, 3, 1, 4)
+                    )
+                    k_proj, _v = kv.unbind(0)
+                    q_proj = instance.q_norm(q_proj)
+                    k_proj = instance.k_norm(k_proj)
+
+                    attn_mat = (q_proj * scale) @ k_proj.transpose(-2, -1)
+                    attn_mat = attn_mat.softmax(dim=-1)
+                    instance.attention_weights = attn_mat
+
+                    return out
+
+                return wrapped
+
+            # Assign as a plain function.  Because it lives on the
+            # *instance*, PyTorch's ``Module.__call__`` will invoke it
+            # directly as ``forward(q, k)`` (no implicit ``self``).
+            attn.forward = _make_wrapped_forward(_orig_forward, attn)
+
+    def _get_skip_dims(self, model: nn.Module) -> list[int]:
+        """Extract channel dimensions for each skip connection conv block.
+
+        Args:
+            model: ConvUNetR model.
+
+        Returns:
+            List of channel counts for each conv block's skip features.
+        """
+        skip_dims = []
+        if hasattr(model, "enc_down_dict"):
+            down_module = model.enc_down_dict[self.primary_view]
+            for block in down_module.conv_blocks:
+                # Last conv layer in the block determines output channels
+                if hasattr(block, "conv") and len(block.conv) > 0:
+                    last_conv = block.conv[-1]
+                    if hasattr(last_conv, "conv1"):
+                        # MaskedConvBlock: conv1.out_channels == in_chans
+                        skip_dims.append(last_conv.conv1.out_channels)
+        return skip_dims
 
     def _register_hooks(self) -> None:
-        """Register forward hooks on teacher and student encoders."""
+        """Register forward hooks on teacher and student for multi-scale features."""
 
-        def teacher_hook(
-            module: nn.Module,
-            input: tuple[Any, ...],
-            output: Tensor,
-        ) -> None:
-            self._teacher_vit_output = output
+        def make_skip_hook(registry: list[Tensor]) -> Any:
+            def hook(module: nn.Module, input: tuple[Any, ...], output: Tensor) -> None:
+                registry.append(output)
 
-        def student_hook(
-            module: nn.Module,
-            input: tuple[Any, ...],
-            output: Tensor,
-        ) -> None:
-            self._student_vit_output = output
+            return hook
+
+        def make_block_hook(registry: list[Tensor]) -> Any:
+            def hook(module: nn.Module, input: tuple[Any, ...], output: Tensor) -> None:
+                registry.append(output)
+
+            return hook
+
+        def make_attn_hook(registry: list[Tensor]) -> Any:
+            def hook(module: nn.Module, input: tuple[Any, ...], output: Tensor) -> None:
+                if (
+                    hasattr(module, "attention_weights")
+                    and module.attention_weights is not None
+                ):
+                    registry.append(module.attention_weights)
+
+            return hook
 
         if not hasattr(self.teacher, "encoder"):
             raise AttributeError("Teacher model has no 'encoder' attribute")
         if not hasattr(self.student, "encoder"):
             raise AttributeError("Student model has no 'encoder' attribute")
 
-        self.teacher.encoder.register_forward_hook(teacher_hook)
-        self.student.encoder.register_forward_hook(student_hook)
+        # Register encoder block hooks
+        for i, block in enumerate(self.teacher.encoder.blocks):
+            block.register_forward_hook(make_block_hook(self._teacher_block_outputs))
+            block.attn.register_forward_hook(make_attn_hook(self._teacher_attn_outputs))
+
+        for i, block in enumerate(self.student.encoder.blocks):
+            block.register_forward_hook(make_block_hook(self._student_block_outputs))
+            block.attn.register_forward_hook(make_attn_hook(self._student_attn_outputs))
+
+        # Register skip connection hooks
+        if hasattr(self.teacher, "enc_down_dict"):
+            teacher_down = self.teacher.enc_down_dict[self.primary_view]
+            for block in teacher_down.conv_blocks:
+                if hasattr(block, "conv") and len(block.conv) > 0:
+                    block.conv[-1].register_forward_hook(
+                        make_skip_hook(self._teacher_skip_outputs)
+                    )
+
+        if hasattr(self.student, "enc_down_dict"):
+            student_down = self.student.enc_down_dict[self.primary_view]
+            for block in student_down.conv_blocks:
+                if hasattr(block, "conv") and len(block.conv) > 0:
+                    block.conv[-1].register_forward_hook(
+                        make_skip_hook(self._student_skip_outputs)
+                    )
+
+    def _clear_hooks(self) -> None:
+        """Clear all hook registries."""
+        self._teacher_skip_outputs.clear()
+        self._student_skip_outputs.clear()
+        self._teacher_block_outputs.clear()
+        self._student_block_outputs.clear()
+        self._teacher_attn_outputs.clear()
+        self._student_attn_outputs.clear()
+
+    def _align_blocks(
+        self,
+        student_blocks: list[Tensor],
+        teacher_blocks: list[Tensor],
+    ) -> tuple[list[Tensor], list[Tensor]]:
+        """Align student and teacher blocks using depth mapping.
+
+        Args:
+            student_blocks: All student block outputs.
+            teacher_blocks: All teacher block outputs.
+
+        Returns:
+            Aligned (student_blocks, teacher_blocks) for distillation.
+        """
+        aligned_teacher = [teacher_blocks[i] for i in self._teacher_block_indices]
+        return student_blocks, aligned_teacher
 
     def train_step(
         self,
@@ -143,26 +331,17 @@ class KDTrainer:
             Dictionary of loss components.
         """
         self.optimizer.zero_grad()
+        self._clear_hooks()
 
         image_dict = {k: v.to(self.device) for k, v in image_dict.items()}
         label_dict = {k: v.to(self.device) for k, v in label_dict.items()}
 
         # Teacher forward (frozen)
-        self._teacher_vit_output = None
         with torch.no_grad():
             teacher_logits = self.teacher(image_dict)
 
-        teacher_vit_output = self._teacher_vit_output
-        if teacher_vit_output is None:
-            raise RuntimeError("Failed to extract teacher ViT output — hook not called")
-
         # Student forward
-        self._student_vit_output = None
         student_logits = self.student(image_dict)
-
-        student_vit_output = self._student_vit_output
-        if student_vit_output is None:
-            raise RuntimeError("Failed to extract student ViT output — hook not called")
 
         # Extract primary view logits and labels
         student_logits_view = student_logits[self.primary_view]
@@ -173,9 +352,23 @@ class KDTrainer:
         if targets.dim() > student_logits_view.dim() - 1:
             targets = targets.squeeze(1)
 
+        # Align blocks using depth mapping
+        student_blocks, teacher_blocks = self._align_blocks(
+            self._student_block_outputs,
+            self._teacher_block_outputs,
+        )
+        student_attns, teacher_attns = self._align_blocks(
+            self._student_attn_outputs,
+            self._teacher_attn_outputs,
+        )
+
         total_loss, loss_components = self.kd_loss(
-            student_vit_output=student_vit_output,
-            teacher_vit_output=teacher_vit_output,
+            student_skips=self._student_skip_outputs,
+            teacher_skips=self._teacher_skip_outputs,
+            student_blocks=student_blocks,
+            teacher_blocks=teacher_blocks,
+            student_attns=student_attns,
+            teacher_attns=teacher_attns,
             student_logits=student_logits_view,
             teacher_logits=teacher_logits_view,
             targets=targets,
@@ -355,3 +548,7 @@ class KDTrainer:
         self.best_val_dice = checkpoint["best_val_dice"]
 
         logger.info(f"Checkpoint loaded from {filepath}")
+
+
+# Alias for backward compatibility with pipeline.py
+KDTrainer = HybridDistillationTrainer
