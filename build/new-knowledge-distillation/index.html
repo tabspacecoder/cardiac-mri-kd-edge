@@ -1,0 +1,1739 @@
+    <!DOCTYPE html>
+    <html lang="en">
+    <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Knowledge Distillation Pipeline Documentation</title>
+    <style>
+    :root {
+  --bg: #0d1117;
+  --fg: #c9d1d9;
+  --muted: #8b949e;
+  --accent: #58a6ff;
+  --accent2: #3fb950;
+  --border: #30363d;
+  --card: #161b22;
+  --nav-h: 56px;
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body {
+  margin: 0;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  background: var(--bg);
+  color: var(--fg);
+  line-height: 1.6;
+}
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+
+/* Nav */
+nav {
+  position: sticky;
+  top: 0;
+  z-index: 1000;
+  background: rgba(13,17,23,0.95);
+  backdrop-filter: blur(8px);
+  border-bottom: 1px solid var(--border);
+}
+.nav-inner {
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: 0 1rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: var(--nav-h);
+}
+.nav-title { font-weight: 700; font-size: 1.1rem; }
+.nav-links { display: flex; gap: 0.5rem; flex-wrap: wrap; }
+.nav-links a {
+  font-size: 0.78rem;
+  padding: 0.25rem 0.5rem;
+  border-radius: 4px;
+  color: var(--muted);
+}
+.nav-links a:hover { background: var(--border); color: var(--fg); text-decoration: none; }
+
+/* Hero */
+header {
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: 3rem 1rem 2rem;
+}
+h1 { margin: 0 0 0.5rem; font-size: 2rem; }
+.subtitle { color: var(--muted); margin-bottom: 2rem; }
+
+/* Dependency graph */
+.graph-wrap {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 1.5rem;
+  overflow-x: auto;
+}
+.graph-wrap h2 { margin-top: 0; font-size: 1.1rem; }
+.graph { display: flex; flex-direction: column; gap: 1.25rem; align-items: flex-start; }
+.graph-row { display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap; }
+.g-box {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 0.4rem 0.7rem;
+  font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+  font-size: 0.82rem;
+  white-space: nowrap;
+}
+.g-box.root { border-color: var(--accent); }
+.g-arrow { color: var(--muted); font-size: 0.9rem; }
+.g-indent { display: inline-block; width: 2rem; }
+.g-group {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+/* Sections */
+main { max-width: 1200px; margin: 0 auto; padding: 0 1rem 4rem; }
+section { margin-bottom: 2.5rem; }
+.sec-header {
+  display: flex;
+  align-items: baseline;
+  gap: 0.75rem;
+  margin-bottom: 0.75rem;
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 0.5rem;
+}
+.sec-header h2 { margin: 0; font-size: 1.25rem; }
+.sec-header .file-path { color: var(--muted); font-family: monospace; font-size: 0.9rem; }
+
+/* Summary card */
+.summary {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 1rem 1.25rem;
+  margin-bottom: 1rem;
+}
+.summary h3 { margin: 0 0 0.5rem; font-size: 1rem; color: var(--accent2); }
+.summary p { margin: 0.25rem 0; }
+.summary .meta { color: var(--muted); font-size: 0.9rem; }
+.summary code {
+  background: rgba(110,118,129,0.2);
+  padding: 0.1rem 0.3rem;
+  border-radius: 4px;
+  font-size: 0.85rem;
+}
+
+/* Collapsible */
+details {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+}
+summary {
+  cursor: pointer;
+  padding: 0.75rem 1rem;
+  font-weight: 600;
+  background: rgba(88,166,255,0.08);
+  user-select: none;
+}
+summary:hover { background: rgba(88,166,255,0.15); }
+.code-block {
+  margin: 0;
+  padding: 1rem 1.25rem;
+  overflow-x: auto;
+  font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+  font-size: 0.82rem;
+  line-height: 1.55;
+  white-space: pre;
+  color: var(--fg);
+}
+
+/* Syntax colours */
+.c { color: #6a9955; }            /* comment */
+.s { color: #ce9178; }            /* string */
+.k { color: #569cd6; }            /* keyword */
+.f { color: #dcdcaa; }            /* function name */
+.cl { color: #4ec9b0; }           /* class name */
+.d { color: #c586c0; }            /* decorator */
+.n { color: #b5cea8; }            /* number */
+.md-h { color: #569cd6; font-weight: 700; }
+.md-code { color: #ce9178; background: rgba(206,145,120,0.1); padding: 0 2px; border-radius: 3px; }
+
+/* Footer */
+footer {
+  border-top: 1px solid var(--border);
+  padding: 2rem 1rem;
+  text-align: center;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+/* Responsive */
+@media (max-width: 640px) {
+  .nav-links { display: none; }
+  h1 { font-size: 1.5rem; }
+  .code-block { font-size: 0.75rem; padding: 0.75rem; }
+}
+    </style>
+    </head>
+    <body>
+    <nav>
+      <div class="nav-inner">
+        <div class="nav-title">KD Pipeline Docs</div>
+        <div class="nav-links">
+          <a href="#README-md">Project Overview</a> <a href="#main-py">CLI Entry Point</a> <a href="#src-args-py">Typed Config & CLI Args</a> <a href="#src-constants-py">Enums & Constants</a> <a href="#src-pipeline-py">Top-Level Orchestration</a> <a href="#src-teacher-py">Teacher Model Loading</a> <a href="#src-student-py">Student Model Construction</a> <a href="#src-losses-py">Loss Functions</a> <a href="#src-trainer-py">KD Trainer</a> <a href="#src-evaluate-py">Evaluation Metrics</a>
+        </div>
+      </div>
+    </nav>
+
+    <header>
+      <h1>Knowledge Distillation Pipeline</h1>
+      <p class="subtitle">
+        Self-contained documentation for the CineMA knowledge-distillation training &amp; evaluation pipeline.
+      </p>
+      <div class="graph-wrap">
+  <h2>Dependency Graph</h2>
+  <div class="graph">
+    <div class="graph-row">
+      <span class="g-box root">main.py</span>
+      <span class="g-arrow">→</span>
+      <span class="g-box">args.py</span>
+      <span class="g-arrow">→</span>
+      <span class="g-box">pipeline.py</span>
+    </div>
+    <div class="graph-row">
+      <span class="g-indent"></span>
+      <span class="g-box">pipeline.py</span>
+      <span class="g-arrow">→</span>
+      <span class="g-group">
+        <span class="g-box">teacher.py</span>
+        <span class="g-box">student.py</span>
+        <span class="g-box">datasets/</span>
+        <span class="g-box">trainer.py</span>
+      </span>
+    </div>
+    <div class="graph-row">
+      <span class="g-indent"></span>
+      <span class="g-box">trainer.py</span>
+      <span class="g-arrow">→</span>
+      <span class="g-box">losses.py</span>
+    </div>
+    <div style="height:0.5rem"></div>
+    <div class="graph-row">
+      <span class="g-box root">evaluate.py</span>
+      <span class="g-arrow">→</span>
+      <span class="g-group">
+        <span class="g-box">teacher.py</span>
+        <span class="g-box">student.py</span>
+        <span class="g-box">datasets/</span>
+        <span class="g-box">evaluate.py (metrics)</span>
+      </span>
+    </div>
+  </div>
+</div>
+    </header>
+
+    <main>
+    <section id="README-md">
+      <div class="sec-header">
+        <h2>Project Overview</h2>
+        <span class="file-path">README.md</span>
+      </div>
+      <div class="summary">
+  <h3>Summary</h3>
+  <p>Provides a high-level overview of the KD pipeline and lists required environment variables (<code>CINEMA_DATA_DIR</code>, <code>HF_TOKEN</code>).</p>
+  <p class="meta"><strong>Key items:</strong> None (documentation)</p>
+  <p class="meta"><strong>Primary inputs:</strong> None</p>
+  <p class="meta"><strong>Primary outputs / side-effects:</strong> Environment configuration reference</p>
+</div>
+      <details>
+        <summary>Show Full Source</summary>
+        <pre class="code-block"><span class="md-h"># </span>Knowledge Distillation Pipeline
+
+This is the initial pipeline for training the parent student model using knowledge distillation on the CineMA model
+
+<span class="md-h">## </span>Enviroment Variables
+
+``<span class="md-code">`
+CINEMA_DATA_DIR = &quot;~/.cache/cinema_datasets/&quot; # sets path for datasets used by the CineMA model defaults to cache directory
+
+<span class="md-h"># </span>optional
+HF_TOKEN = &quot;...&quot; # if you are downloading the datasets direct from hugging face this enables higher rate limits for download
+`</span>``
+
+</pre>
+      </details>
+    </section>
+
+    <section id="main-py">
+      <div class="sec-header">
+        <h2>CLI Entry Point</h2>
+        <span class="file-path">main.py</span>
+      </div>
+      <div class="summary">
+  <h3>Summary</h3>
+  <p>Entry point script. Parses CLI arguments and dispatches to the distillation pipeline runner.</p>
+  <p class="meta"><strong>Key items:</strong> <code>main()</code></p>
+  <p class="meta"><strong>Primary inputs:</strong> <code>RunConfig</code> from <code>args.py</code></p>
+  <p class="meta"><strong>Primary outputs / side-effects:</strong> Calls <code>pipeline.run()</code></p>
+</div>
+      <details>
+        <summary>Show Full Source</summary>
+        <pre class="code-block"><span class="s">&quot;&quot;&quot;Main entry point for the CineMA knowledge distillation pipeline.&quot;&quot;&quot;</span>
+
+
+<span class="k">from</span> src.args <span class="k">import</span> parse_args
+<span class="k">from</span> src.pipeline <span class="k">import</span> run
+
+
+<span class="k">def</span> <span class="f">main</span>() -&gt; <span class="k">None</span>:
+    <span class="s">&quot;&quot;&quot;Parse arguments, download data if needed, and run distillation.&quot;&quot;&quot;</span>
+    args = parse_args()
+    run(args)
+
+
+<span class="k">if</span> __name__ == &quot;__main__&quot;:
+    main()
+</pre>
+      </details>
+    </section>
+
+    <section id="src-args-py">
+      <div class="sec-header">
+        <h2>Typed Config & CLI Args</h2>
+        <span class="file-path">src/args.py</span>
+      </div>
+      <div class="summary">
+  <h3>Summary</h3>
+  <p>Defines the typed <code>RunConfig</code> dataclass and parses all CLI flags (dataset, model preset, training hyper-parameters, loss weights, and output directory).</p>
+  <p class="meta"><strong>Key items:</strong> <code>RunConfig</code>, <code>parse_args()</code></p>
+  <p class="meta"><strong>Primary inputs:</strong> <code>Datasets</code>, <code>Task</code>, <code>View</code></p>
+  <p class="meta"><strong>Primary outputs / side-effects:</strong> Consumes all CLI arguments for the pipeline</p>
+</div>
+      <details>
+        <summary>Show Full Source</summary>
+        <pre class="code-block"><span class="s">&quot;&quot;&quot;Argument parsing and typed config for the knowledge distillation pipeline.&quot;&quot;&quot;</span>
+
+
+<span class="k">import</span> argparse
+<span class="k">from</span> dataclasses <span class="k">import</span> dataclass
+<span class="k">from</span> pathlib <span class="k">import</span> Path
+
+<span class="k">from</span> src.constants <span class="k">import</span> Datasets, Task, View
+
+
+<span <span class="k">class</span>="d">@dataclass</span>
+<span class="k">class</span> <span class="cl">RunConfig</span>:
+    <span class="s">&quot;&quot;&quot;Typed configuration for a distillation run.
+</span><span class="s">
+</span><span class="s">    All fields correspond directly to CLI arguments parsed by :func:`parse_args`.
+</span><span class="s">    &quot;&quot;&quot;</span>
+
+    <span <span class="k">class</span>="c"># ---- Dataset ----</span>
+    dataset: list[Datasets]
+    task: Task
+    views: list[View]
+    seed: int
+    data_dir: Path | <span class="k">None</span>
+    download: bool
+
+    <span <span class="k">class</span>="c"># ---- Student ----</span>
+    preset: str
+
+    <span <span class="k">class</span>="c"># ---- Training ----</span>
+    epochs: int
+    batch_size: int
+    lr: float
+    workers: int
+    eval_interval: int
+
+    <span <span class="k">class</span>="c"># ---- Loss weights ----</span>
+    alpha_feat: float
+    alpha_resp: float
+    alpha_task: float
+    temperature: float
+
+    <span <span class="k">class</span>="c"># ---- I/O ----</span>
+    output_dir: Path
+
+
+<span class="k">def</span> <span class="f">parse_args</span>() -&gt; RunConfig:
+    <span class="s">&quot;&quot;&quot;Parse command-line arguments and return a typed :class:`RunConfig`.
+</span><span class="s">
+</span><span class="s">    Returns:
+</span><span class="s">        Populated RunConfig instance.
+</span><span class="s">    &quot;&quot;&quot;</span>
+    parser = argparse.ArgumentParser(
+        description=&quot;Knowledge Distillation <span class="k">for</span> CineMA&quot;,
+        formatter_class=argparse.ArgumentDefaultsHelpFormatter,
+    )
+
+    <span <span class="k">class</span>="c"># ---- Dataset ----</span>
+    parser.add_argument(
+        &quot;--dataset&quot;,
+        nargs=&quot;+&quot;,
+        type=Datasets,
+        default=[Datasets.ACDC],
+        choices=list(Datasets),
+        help=&quot;One <span class="k">or</span> more datasets <span class="k">for</span> training (e.g. --dataset acdc mnms)&quot;,
+    )
+    parser.add_argument(
+        &quot;--task&quot;,
+        type=Task,
+        default=Task.SEGMENTATION,
+        choices=list(Task),
+        help=&quot;Distillation task type&quot;,
+    )
+    parser.add_argument(
+        &quot;--views&quot;,
+        nargs=&quot;+&quot;,
+        type=View,
+        default=[View.SAX],
+        choices=list(View),
+        help=&quot;Views to distil. Segmentation: sax/lax_4c. Landmark: lax_2c/lax_4c.&quot;,
+    )
+    parser.add_argument(
+        &quot;--seed&quot;,
+        type=int,
+        default=<span class="n">0</span>,
+        choices=[<span class="n">0</span>, <span class="n">1</span>, <span class="n">2</span>],
+        help=&quot;Teacher model seed (selects which fine-tuned checkpoint to load)&quot;,
+    )
+    parser.add_argument(
+        &quot;--data-dir&quot;,
+        type=Path,
+        default=<span class="k">None</span>,
+        help=&quot;Root directory <span class="k">for</span> pre-processed NIfTI files. &quot;
+             &quot;If omitted, data <span class="k">is</span> downloaded <span class="k">from</span> HuggingFace.&quot;,
+    )
+    parser.add_argument(
+        &quot;--download&quot;,
+        action=&quot;store_true&quot;,
+        help=&quot;Force re-download of datasets even <span class="k">if</span> already cached&quot;,
+    )
+
+    <span <span class="k">class</span>="c"># ---- Student preset ----</span>
+    parser.add_argument(
+        &quot;--preset&quot;,
+        type=str,
+        default=&quot;tiny&quot;,
+        choices=[&quot;tiny&quot;, &quot;small&quot;],
+        help=&quot;Student model size preset&quot;,
+    )
+
+    <span <span class="k">class</span>="c"># ---- Training ----</span>
+    parser.add_argument(
+        &quot;--epochs&quot;,
+        type=int,
+        default=<span class="n">50</span>,
+        help=&quot;Number of training epochs&quot;,
+    )
+    parser.add_argument(
+        &quot;--batch-size&quot;,
+        type=int,
+        default=<span class="n">4</span>,
+        help=&quot;Batch size <span class="k">for</span> training&quot;,
+    )
+    parser.add_argument(
+        &quot;--lr&quot;,
+        type=float,
+        default=1e-<span class="n">3</span>,
+        help=&quot;Peak learning rate&quot;,
+    )
+    parser.add_argument(
+        &quot;--workers&quot;,
+        type=int,
+        default=<span class="n">4</span>,
+        help=&quot;Number of DataLoader worker processes&quot;,
+    )
+    parser.add_argument(
+        &quot;--eval-interval&quot;,
+        type=int,
+        default=<span class="n">5</span>,
+        help=&quot;Run validation every N epochs&quot;,
+    )
+
+    <span <span class="k">class</span>="c"># ---- Loss weights ----</span>
+    parser.add_argument(
+        &quot;--alpha-feat&quot;,
+        type=float,
+        default=<span class="n">1</span>.<span class="n">0</span>,
+        help=&quot;Weight <span class="k">for</span> feature distillation loss&quot;,
+    )
+    parser.add_argument(
+        &quot;--alpha-resp&quot;,
+        type=float,
+        default=<span class="n">1</span>.<span class="n">0</span>,
+        help=&quot;Weight <span class="k">for</span> response (logit) distillation loss&quot;,
+    )
+    parser.add_argument(
+        &quot;--alpha-task&quot;,
+        type=float,
+        default=<span class="n">1</span>.<span class="n">0</span>,
+        help=&quot;Weight <span class="k">for</span> task (CE + Dice) loss against ground-truth labels&quot;,
+    )
+    parser.add_argument(
+        &quot;--temperature&quot;,
+        type=float,
+        default=<span class="n">4</span>.<span class="n">0</span>,
+        help=&quot;Temperature <span class="k">for</span> response distillation (softens logits)&quot;,
+    )
+
+    <span <span class="k">class</span>="c"># ---- I/O ----</span>
+    parser.add_argument(
+        &quot;--output-dir&quot;,
+        type=Path,
+        default=Path(&quot;./output&quot;),
+        help=&quot;Directory to save student weights, config, <span class="k">and</span> training logs&quot;,
+    )
+
+    ns = parser.parse_args()
+    <span class="k">return</span> RunConfig(
+        dataset=ns.dataset,
+        task=ns.task,
+        views=ns.views,
+        seed=ns.seed,
+        data_dir=ns.data_dir,
+        download=ns.download,
+        preset=ns.preset,
+        epochs=ns.epochs,
+        batch_size=ns.batch_size,
+        lr=ns.lr,
+        workers=ns.workers,
+        eval_interval=ns.eval_interval,
+        alpha_feat=ns.alpha_feat,
+        alpha_resp=ns.alpha_resp,
+        alpha_task=ns.alpha_task,
+        temperature=ns.temperature,
+        output_dir=ns.output_dir,
+    )
+</pre>
+      </details>
+    </section>
+
+    <section id="src-constants-py">
+      <div class="sec-header">
+        <h2>Enums & Constants</h2>
+        <span class="file-path">src/constants.py</span>
+      </div>
+      <div class="summary">
+  <h3>Summary</h3>
+  <p>Enumerations for datasets, views, tasks, and the HuggingFace repository path. Also maps segmentation datasets to their supported views.</p>
+  <p class="meta"><strong>Key items:</strong> <code>Datasets</code>, <code>View</code>, <code>Task</code></p>
+  <p class="meta"><strong>Primary inputs:</strong> None</p>
+  <p class="meta"><strong>Primary outputs / side-effects:</strong> Used across teacher, student, and dataloader modules</p>
+</div>
+      <details>
+        <summary>Show Full Source</summary>
+        <pre class="code-block"><span class="s">&quot;&quot;&quot;Constants for knowledge distillation.&quot;&quot;&quot;</span>
+
+<span class="k">from</span> enum <span class="k">import</span> StrEnum
+
+
+<span class="k">class</span> <span class="cl">Datasets</span>(StrEnum):
+    <span class="s">&quot;&quot;&quot;Supported dataset names for distillation.&quot;&quot;&quot;</span>
+
+    ACDC = &quot;acdc&quot;
+    MNMS = &quot;mnms&quot;
+    MNMS2 = &quot;mnms2&quot;
+    LANDMARK = &quot;landmark&quot;
+
+
+<span class="k">class</span> <span class="cl">View</span>(StrEnum):
+    <span class="s">&quot;&quot;&quot;Model input view types.
+</span><span class="s">
+</span><span class="s">    SAX is 3D; LAX views are 2D.
+</span><span class="s">    &quot;&quot;&quot;</span>
+
+    SAX = &quot;sax&quot;
+    LAX_2C = &quot;lax_2c&quot;
+    LAX_4C = &quot;lax_4c&quot;
+
+
+<span class="k">class</span> <span class="cl">Task</span>(StrEnum):
+    <span class="s">&quot;&quot;&quot;Supported distillation task types.
+</span><span class="s">
+</span><span class="s">    SEGMENTATION: multi-class voxel labelling (ConvUNetR, softmax output).
+</span><span class="s">    LANDMARK_HEATMAP: per-landmark Gaussian heatmap regression (ConvUNetR, sigmoid output).
+</span><span class="s">    LANDMARK_COORDINATE: direct (x, y) coordinate regression (ConvViT, linear output).
+</span><span class="s">    &quot;&quot;&quot;</span>
+
+    SEGMENTATION = &quot;segmentation&quot;
+    LANDMARK_HEATMAP = &quot;landmark_heatmap&quot;
+    LANDMARK_COORDINATE = &quot;landmark_coordinate&quot;
+
+
+TEACHER_HF_REPO = &quot;mathpluscode/CineMA&quot;
+
+<span <span class="k">class</span>="c"># Finetuned segmentation checkpoints available on HuggingFace.</span>
+SEGMENTATION_VIEWS: dict[Datasets, list[View]] = {
+    Datasets.ACDC:  [View.SAX],
+    Datasets.MNMS:  [View.SAX],
+    Datasets.MNMS2: [View.SAX, View.LAX_4C],
+}
+</pre>
+      </details>
+    </section>
+
+    <section id="src-pipeline-py">
+      <div class="sec-header">
+        <h2>Top-Level Orchestration</h2>
+        <span class="file-path">src/pipeline.py</span>
+      </div>
+      <div class="summary">
+  <h3>Summary</h3>
+  <p>Orchestrates the full distillation workflow: loads a frozen teacher, builds a scaled-down student, constructs train/validation DataLoaders, and launches the KD trainer.</p>
+  <p class="meta"><strong>Key items:</strong> <code>run()</code></p>
+  <p class="meta"><strong>Primary inputs:</strong> <code>RunConfig</code></p>
+  <p class="meta"><strong>Primary outputs / side-effects:</strong> teacher, student, datasets, trainer modules</p>
+</div>
+      <details>
+        <summary>Show Full Source</summary>
+        <pre class="code-block"><span class="s">&quot;&quot;&quot;Top-level knowledge distillation pipeline.&quot;&quot;&quot;</span>
+
+<span class="k">import</span> torch
+<span class="k">from</span> cinema.log <span class="k">import</span> get_logger
+
+<span class="k">from</span> src.args <span class="k">import</span> RunConfig
+<span class="k">from</span> src.constants <span class="k">import</span> Datasets, Task
+<span class="k">from</span> src.datasets <span class="k">import</span> build_dataloader
+<span class="k">from</span> src.student <span class="k">import</span> build_student
+<span class="k">from</span> src.teacher <span class="k">import</span> load_teacher
+<span class="k">from</span> src.trainer <span class="k">import</span> KDTrainer
+
+logger = get_logger(__name__)
+
+
+<span class="k">def</span> <span class="f">run</span>(config: RunConfig) -&gt; <span class="k">None</span>:
+    <span class="s">&quot;&quot;&quot;Execute the full knowledge distillation pipeline.
+</span><span class="s">
+</span><span class="s">    Steps:
+</span><span class="s">        1. Load a frozen teacher from HuggingFace.
+</span><span class="s">        2. Build a smaller student derived from the teacher config.
+</span><span class="s">        3. Construct train/val DataLoaders.
+</span><span class="s">        4. Run distillation training via :class:`~src.trainer.KDTrainer`.
+</span><span class="s">
+</span><span class="s">    Args:
+</span><span class="s">        config: Typed run configuration (see :class:`~src.args.RunConfig`).
+</span><span class="s">    &quot;&quot;&quot;</span>
+    device = torch.device(&quot;cuda&quot; <span class="k">if</span> torch.cuda.is_available() <span class="k">else</span> &quot;cpu&quot;)
+    logger.info(f&quot;Device: {device}&quot;)
+
+    config.output_dir.mkdir(parents=<span class="k">True</span>, exist_ok=<span class="k">True</span>)
+
+    <span <span class="k">class</span>="c"># Teacher <span class="k">and</span> student architecture derive <span class="k">from</span> the primary (first) dataset.</span>
+    <span <span class="k">class</span>="c"># For landmark tasks the dataset key <span class="k">is</span> always &quot;landmark&quot;; the teacher</span>
+    <span <span class="k">class</span>="c"># config <span class="k">is</span> fetched by view, <span class="k">not</span> by dataset name.</span>
+    dataset_key: Datasets = config.dataset[<span class="n">0</span>]
+    <span class="k">if</span> config.task == Task.LANDMARK_HEATMAP:
+        dataset_key = Datasets.LANDMARK
+
+    primary_view = config.views[<span class="n">0</span>]
+    logger.info(
+        f&quot;Loading teacher: task={config.task}, dataset={dataset_key}, &quot;
+        f&quot;view={primary_view}, seed={config.seed}&quot;
+    )
+    teacher = load_teacher(dataset_key, primary_view, task=config.task, seed=config.seed)
+
+    logger.info(f&quot;Building student (preset={config.preset})&quot;)
+    student, student_config = build_student(
+        dataset=dataset_key,
+        views=config.views,
+        preset=config.preset,
+        task=config.task,
+    )
+
+    <span <span class="k">class</span>="c"># Extract spatial / channel dims <span class="k">from</span> the student config.</span>
+    <span <span class="k">class</span>="c"># Segmentation: data.sax (<span class="n">3</span>-D).  Landmark: data.lax (<span class="n">2</span>-D).</span>
+    <span class="k">if</span> config.task == Task.SEGMENTATION:
+        primary_data_cfg = student_config.data.sax
+    <span class="k">else</span>:
+        primary_data_cfg = student_config.data.lax
+
+    patch_size = tuple(primary_data_cfg.patch_size)
+
+    logger.info(&quot;Building data loaders …&quot;)
+    train_loader, val_loader = build_dataloader(
+        dataset=config.dataset,
+        views=config.views,
+        data_dir=config.data_dir,
+        patch_size=patch_size,
+        task=config.task,
+        batch_size=config.batch_size,
+        workers=config.workers,
+        force_download=config.download,
+    )
+
+    trainer = KDTrainer(teacher=teacher, student=student, config=config, device=device)
+    trainer.fit(train_loader, val_loader)
+</pre>
+      </details>
+    </section>
+
+    <section id="src-teacher-py">
+      <div class="sec-header">
+        <h2>Teacher Model Loading</h2>
+        <span class="file-path">src/teacher.py</span>
+      </div>
+      <div class="summary">
+  <h3>Summary</h3>
+  <p>Downloads fine-tuned teacher ConvUNetR checkpoints from HuggingFace, validates dataset/view/task compatibility, and returns a frozen model in eval mode.</p>
+  <p class="meta"><strong>Key items:</strong> <code>load_teacher()</code></p>
+  <p class="meta"><strong>Primary inputs:</strong> <code>ConvUNetR</code></p>
+  <p class="meta"><strong>Primary outputs / side-effects:</strong> HuggingFace Hub (mathpluscode/CineMA)</p>
+</div>
+      <details>
+        <summary>Show Full Source</summary>
+        <pre class="code-block"><span class="s">&quot;&quot;&quot;Teacher model loading for knowledge distillation.&quot;&quot;&quot;</span>
+
+
+<span class="k">from</span> cinema <span class="k">import</span> ConvUNetR
+<span class="k">from</span> cinema.log <span class="k">import</span> get_logger
+
+<span class="k">from</span> src.constants <span class="k">import</span> SEGMENTATION_VIEWS, TEACHER_HF_REPO, Datasets, Task, View
+<span class="k">from</span> src.datasets.constants <span class="k">import</span> LANDMARK_VIEWS
+
+logger = get_logger(__name__)
+
+
+<span class="k">def</span> <span class="f">load_teacher</span>(
+    dataset: Datasets | str,
+    view: View | str,
+    task: Task | str = Task.SEGMENTATION,
+    seed: int = <span class="n">0</span>,
+) -&gt; ConvUNetR:
+    <span class="s">&quot;&quot;&quot;Load a fine-tuned teacher ConvUNetR from HuggingFace and freeze it.
+</span><span class="s">
+</span><span class="s">    Supports segmentation and landmark heatmap tasks, both of which use
+</span><span class="s">    ConvUNetR. Landmark coordinate regression (ConvViT) is not yet supported.
+</span><span class="s">
+</span><span class="s">    Args:
+</span><span class="s">        dataset: Dataset key — acdc/mnms/mnms2 for segmentation, or
+</span><span class="s">            &quot;landmark&quot; for landmark tasks.
+</span><span class="s">        view: View name (sax, lax_2c, lax_4c).
+</span><span class="s">        task: Task type (segmentation, landmark_heatmap, landmark_coordinate).
+</span><span class="s">        seed: Fine-tuned checkpoint seed (0, 1, or 2).
+</span><span class="s">
+</span><span class="s">    Returns:
+</span><span class="s">        Frozen ConvUNetR teacher model in eval mode.
+</span><span class="s">
+</span><span class="s">    Raises:
+</span><span class="s">        ValueError: If the dataset/view combination is not supported.
+</span><span class="s">        NotImplementedError: For landmark_coordinate (uses ConvViT).
+</span><span class="s">    &quot;&quot;&quot;</span>
+    task = Task(task)
+    view = View(view)
+    dataset = Datasets(dataset)
+
+    <span class="k">if</span> task == Task.LANDMARK_COORDINATE:
+        <span class="k">raise</span> NotImplementedError(
+            &quot;Landmark coordinate distillation uses ConvViT (<span class="k">not</span> ConvUNetR) &quot;
+            &quot;<span class="k">and</span> <span class="k">is</span> <span class="k">not</span> yet supported. Use landmark_heatmap instead.&quot;
+        )
+
+    <span class="k">if</span> task == Task.SEGMENTATION:
+        <span class="k">if</span> dataset <span class="k">not</span> <span class="k">in</span> SEGMENTATION_VIEWS:
+            <span class="k">raise</span> ValueError(
+                f&quot;Unknown dataset &<span <span class="k">class</span>="c">#x27;{dataset}&#x27; <span class="k">for</span> segmentation. &quot;</span>
+                f&quot;Supported: {list(SEGMENTATION_VIEWS)}&quot;
+            )
+        <span class="k">if</span> view <span class="k">not</span> <span class="k">in</span> SEGMENTATION_VIEWS[dataset]:
+            <span class="k">raise</span> ValueError(
+                f&quot;View &<span <span class="k">class</span>="c">#x27;{view}&#x27; <span class="k">not</span> available <span class="k">for</span> dataset &#x27;{dataset}&#x27;. &quot;</span>
+                f&quot;Supported: {SEGMENTATION_VIEWS[dataset]}&quot;
+            )
+        model_filename = (
+            f&quot;finetuned/segmentation/{dataset}_{view}/{dataset}_{view}_{seed}.safetensors&quot;
+        )
+        config_filename = f&quot;finetuned/segmentation/{dataset}_{view}/config.yaml&quot;
+
+    <span class="k">else</span>:  <span <span class="k">class</span>="c"># landmark_heatmap</span>
+        <span class="k">if</span> view <span class="k">not</span> <span class="k">in</span> LANDMARK_VIEWS:
+            <span class="k">raise</span> ValueError(
+                f&quot;View &<span <span class="k">class</span>="c">#x27;{view}&#x27; <span class="k">not</span> supported <span class="k">for</span> landmark tasks. &quot;</span>
+                f&quot;Supported: {LANDMARK_VIEWS}&quot;
+            )
+        model_filename = f&quot;finetuned/landmark_heatmap/{view}/{view}_{seed}.safetensors&quot;
+        config_filename = f&quot;finetuned/landmark_heatmap/{view}/config.yaml&quot;
+
+    logger.info(
+        f&quot;Loading teacher: task={task}, view={view}, seed={seed} <span class="k">from</span> {TEACHER_HF_REPO}&quot;
+    )
+    model = ConvUNetR.from_finetuned(
+        repo_id=TEACHER_HF_REPO,
+        model_filename=model_filename,
+        config_filename=config_filename,
+    )
+
+    <span class="k">for</span> param <span class="k">in</span> model.parameters():
+        param.requires_grad_(<span class="k">False</span>)
+    model.eval()
+
+    n_params = sum(p.numel() <span class="k">for</span> p <span class="k">in</span> model.parameters())
+    logger.info(f&quot;Teacher loaded — {n_params:,} parameters (frozen)&quot;)
+    <span class="k">return</span> model
+</pre>
+      </details>
+    </section>
+
+    <section id="src-student-py">
+      <div class="sec-header">
+        <h2>Student Model Construction</h2>
+        <span class="file-path">src/student.py</span>
+      </div>
+      <div class="summary">
+  <h3>Summary</h3>
+  <p>Constructs a smaller ConvUNetR student by scaling the teacher's channel widths and ViT encoder depth. Supports <code>tiny</code> and <code>small</code> presets.</p>
+  <p class="meta"><strong>Key items:</strong> <code>build_student()</code></p>
+  <p class="meta"><strong>Primary inputs:</strong> <code>ConvUNetR</code>, <code>DictConfig</code></p>
+  <p class="meta"><strong>Primary outputs / side-effects:</strong> Teacher config (from HF) to derive spatial parameters</p>
+</div>
+      <details>
+        <summary>Show Full Source</summary>
+        <pre class="code-block"><span class="s">&quot;&quot;&quot;Student model construction for knowledge distillation.&quot;&quot;&quot;</span>
+
+
+<span class="k">from</span> cinema <span class="k">import</span> ConvUNetR
+<span class="k">from</span> cinema.log <span class="k">import</span> get_logger
+<span class="k">from</span> huggingface_hub <span class="k">import</span> hf_hub_download
+<span class="k">from</span> omegaconf <span class="k">import</span> DictConfig, OmegaConf
+
+<span class="k">from</span> src.constants <span class="k">import</span> Datasets, Task, View
+
+logger = get_logger(__name__)
+
+_HF_REPO = &quot;mathpluscode/CineMA&quot;
+
+<span <span class="k">class</span>="c"># Student size presets: (enc_embed_dim, enc_depth, enc_n_heads, channel_scale)</span>
+PRESETS: dict[str, dict] = {
+    &quot;tiny&quot;:  {&quot;embed_dim&quot;: <span class="n">64</span>,  &quot;depth&quot;: <span class="n">2</span>, &quot;n_heads&quot;: <span class="n">4</span>,  &quot;scale&quot;: <span class="n">0</span>.<span class="n">125</span>},
+    &quot;small&quot;: {&quot;embed_dim&quot;: <span class="n">128</span>, &quot;depth&quot;: <span class="n">4</span>, &quot;n_heads&quot;: <span class="n">8</span>,  &quot;scale&quot;: <span class="n">0</span>.<span class="n">25</span>},
+}
+
+
+<span class="k">def</span> <span class="f">_load_teacher_config</span>(dataset: Datasets | str, view: View | str, task: Task | str = Task.SEGMENTATION) -&gt; DictConfig:
+    <span class="s">&quot;&quot;&quot;Download and parse a teacher config from HuggingFace.
+</span><span class="s">
+</span><span class="s">    Args:
+</span><span class="s">        dataset: Dataset name (acdc, mnms, mnms2 for segmentation; ignored for landmark).
+</span><span class="s">        view: View name (sax, lax_2c, lax_4c).
+</span><span class="s">        task: Task type — determines which HF config path to fetch.
+</span><span class="s">
+</span><span class="s">    Returns:
+</span><span class="s">        OmegaConf DictConfig with teacher training configuration.
+</span><span class="s">    &quot;&quot;&quot;</span>
+    <span class="k">if</span> task == Task.LANDMARK_HEATMAP:
+        filename = f&quot;finetuned/landmark_heatmap/{view}/config.yaml&quot;
+    <span class="k">elif</span> task == Task.SEGMENTATION:
+        filename = f&quot;finetuned/segmentation/{dataset}_{view}/config.yaml&quot;
+    <span class="k">else</span>:
+        <span class="k">raise</span> NotImplementedError(f&quot;Task &<span <span class="k">class</span>="c">#x27;{task}&#x27; <span class="k">is</span> <span class="k">not</span> supported <span class="k">for</span> student config loading.&quot;)</span>
+
+    config_path = hf_hub_download(repo_id=_HF_REPO, filename=filename)
+    <span class="k">return</span> OmegaConf.load(config_path)
+
+
+<span class="k">def</span> <span class="f">_get_view_data_config</span>(config: DictConfig, view: str) -&gt; DictConfig:
+    <span class="s">&quot;&quot;&quot;Extract per-view data config from the teacher config.
+</span><span class="s">
+</span><span class="s">    Args:
+</span><span class="s">        config: Teacher training configuration.
+</span><span class="s">        view: View name.
+</span><span class="s">
+</span><span class="s">    Returns:
+</span><span class="s">        Data sub-config for the requested view.
+</span><span class="s">    &quot;&quot;&quot;</span>
+    <span class="k">if</span> view == &quot;sax&quot;:
+        <span class="k">return</span> config.data.sax
+    <span class="k">if</span> hasattr(config.data, &quot;lax&quot;):
+        <span class="k">return</span> config.data.lax
+    <span class="k">return</span> config.data[view]
+
+
+<span class="k">def</span> <span class="f">build_student</span>(
+    dataset: Datasets | str,
+    views: list[View | str],
+    preset: str = &quot;tiny&quot;,
+    task: Task | str = Task.SEGMENTATION,
+) -&gt; tuple[ConvUNetR, DictConfig]:
+    <span class="s">&quot;&quot;&quot;Build a student ConvUNetR by scaling a teacher config.
+</span><span class="s">
+</span><span class="s">    The student uses the same spatial parameters (patch sizes, scale factors,
+</span><span class="s">    image sizes, input/output channels) as the teacher, but with reduced
+</span><span class="s">    channel widths and a shallower ViT encoder.
+</span><span class="s">
+</span><span class="s">    Args:
+</span><span class="s">        dataset: Dataset whose teacher config to derive the student from.
+</span><span class="s">        views: Views to support (e.g. [&quot;sax&quot;] or [&quot;lax_4c&quot;]).
+</span><span class="s">        preset: Size preset — &quot;tiny&quot; or &quot;small&quot;.
+</span><span class="s">        task: Task type — determines which teacher config is fetched.
+</span><span class="s">
+</span><span class="s">    Returns:
+</span><span class="s">        Tuple of (student_model, student_config).
+</span><span class="s">
+</span><span class="s">    Raises:
+</span><span class="s">        ValueError: If preset is not recognised.
+</span><span class="s">        NotImplementedError: For landmark_coordinate task.
+</span><span class="s">    &quot;&quot;&quot;</span>
+    dataset = Datasets(dataset)
+    task = Task(task)
+
+    <span class="k">if</span> preset <span class="k">not</span> <span class="k">in</span> PRESETS:
+        <span class="k">raise</span> ValueError(f&quot;Unknown preset &<span <span class="k">class</span>="c">#x27;{preset}&#x27;. Choose <span class="k">from</span> {list(PRESETS)}&quot;)</span>
+    <span class="k">if</span> task == Task.LANDMARK_COORDINATE:
+        <span class="k">raise</span> NotImplementedError(
+            &quot;Landmark coordinate distillation uses ConvViT <span class="k">and</span> <span class="k">is</span> <span class="k">not</span> yet supported.&quot;
+        )
+
+    p = PRESETS[preset]
+
+    <span <span class="k">class</span>="c"># Derive student config <span class="k">from</span> the first view&#x27;s teacher config.</span>
+    primary_view = views[<span class="n">0</span>]
+    teacher_cfg = _load_teacher_config(dataset, primary_view, task=task)
+    enc_cfg = teacher_cfg.model.convunetr
+
+    <span class="k">def</span> <span class="f">scale_chans</span>(chans: list[int]) -&gt; list[int]:
+        <span class="k">return</span> [max(<span class="n">1</span>, round(c * p[&quot;scale&quot;])) <span class="k">for</span> c <span class="k">in</span> chans]
+
+    ndim_dict = {v: <span class="n">3</span> <span class="k">if</span> v == &quot;sax&quot; <span class="k">else</span> <span class="n">2</span> <span class="k">for</span> v <span class="k">in</span> views}
+
+    image_size_dict = {
+        v: tuple(_get_view_data_config(teacher_cfg, v).patch_size) <span class="k">for</span> v <span class="k">in</span> views
+    }
+    in_chans_dict = {
+        v: int(_get_view_data_config(teacher_cfg, v).in_chans) <span class="k">for</span> v <span class="k">in</span> views
+    }
+    enc_patch_size_dict = {
+        v: tuple(enc_cfg.enc_patch_size[: ndim_dict[v]]) <span class="k">for</span> v <span class="k">in</span> views
+    }
+    enc_scale_factor_dict = {
+        v: tuple(enc_cfg.enc_scale_factor[: ndim_dict[v]]) <span class="k">for</span> v <span class="k">in</span> views
+    }
+    dec_patch_size_dict = {
+        v: tuple(enc_cfg.dec_patch_size[: ndim_dict[v]]) <span class="k">for</span> v <span class="k">in</span> views
+    }
+    dec_scale_factor_dict = {
+        v: tuple(enc_cfg.dec_scale_factor[: ndim_dict[v]]) <span class="k">for</span> v <span class="k">in</span> views
+    }
+
+    enc_conv_chans = scale_chans(list(enc_cfg.enc_conv_chans))
+    dec_chans = tuple(scale_chans(list(enc_cfg.dec_chans)))
+
+    student = ConvUNetR(
+        image_size_dict=image_size_dict,
+        in_chans_dict=in_chans_dict,
+        out_chans=int(teacher_cfg.model.out_chans),
+        enc_patch_size_dict=enc_patch_size_dict,
+        enc_scale_factor_dict=enc_scale_factor_dict,
+        enc_conv_chans=enc_conv_chans,
+        enc_conv_n_blocks=int(enc_cfg.enc_conv_n_blocks),
+        enc_embed_dim=p[&quot;embed_dim&quot;],
+        enc_depth=p[&quot;depth&quot;],
+        enc_n_heads=p[&quot;n_heads&quot;],
+        dec_chans=dec_chans,
+        dec_patch_size_dict=dec_patch_size_dict,
+        dec_scale_factor_dict=dec_scale_factor_dict,
+        dropout=float(enc_cfg.dropout),
+        drop_path=float(enc_cfg.drop_path),
+    )
+
+    <span <span class="k">class</span>="c"># Build a serialisable config <span class="k">for</span> the student.</span>
+    student_config = OmegaConf.create({
+        &quot;preset&quot;: preset,
+        &quot;dataset&quot;: dataset,
+        &quot;task&quot;: task,
+        &quot;views&quot;: views,
+        &quot;model&quot;: {
+            &quot;views&quot;: views,
+            &quot;out_chans&quot;: int(teacher_cfg.model.out_chans),
+            &quot;convunetr&quot;: {
+                &quot;enc_embed_dim&quot;: p[&quot;embed_dim&quot;],
+                &quot;enc_depth&quot;: p[&quot;depth&quot;],
+                &quot;enc_n_heads&quot;: p[&quot;n_heads&quot;],
+                &quot;enc_conv_chans&quot;: enc_conv_chans,
+                &quot;enc_conv_n_blocks&quot;: int(enc_cfg.enc_conv_n_blocks),
+                &quot;enc_patch_size&quot;: list(enc_cfg.enc_patch_size),
+                &quot;enc_scale_factor&quot;: list(enc_cfg.enc_scale_factor),
+                &quot;dec_chans&quot;: list(dec_chans),
+                &quot;dec_patch_size&quot;: list(enc_cfg.dec_patch_size),
+                &quot;dec_scale_factor&quot;: list(enc_cfg.dec_scale_factor),
+                &quot;dropout&quot;: float(enc_cfg.dropout),
+                &quot;drop_path&quot;: float(enc_cfg.drop_path),
+            },
+        },
+        &quot;data&quot;: OmegaConf.to_container(teacher_cfg.data, resolve=<span class="k">True</span>),
+    })
+
+    n_params = sum(param.numel() <span class="k">for</span> param <span class="k">in</span> student.parameters())
+    logger.info(
+        f&quot;Student ({preset}) built — {n_params:,} parameters, &quot;
+        f&quot;views={views}, enc_embed_dim={p[&<span <span class="k">class</span>="c">#x27;embed_dim&#x27;]}, enc_depth={p[&#x27;depth&#x27;]}&quot;</span>
+    )
+    <span class="k">return</span> student, student_config
+</pre>
+      </details>
+    </section>
+
+    <section id="src-losses-py">
+      <div class="sec-header">
+        <h2>Loss Functions</h2>
+        <span class="file-path">src/losses.py</span>
+      </div>
+      <div class="summary">
+  <h3>Summary</h3>
+  <p>Implements the hybrid KD loss: feature MSE loss, response KL-divergence loss (with temperature), and task segmentation loss (Dice + CrossEntropy).</p>
+  <p class="meta"><strong>Key items:</strong> <code>DiceLoss</code>, <code>KDLoss</code></p>
+  <p class="meta"><strong>Primary inputs:</strong> <code>nn.Module</code>, <code>Tensor</code></p>
+  <p class="meta"><strong>Primary outputs / side-effects:</strong> Used by <code>HybridDistillationTrainer</code></p>
+</div>
+      <details>
+        <summary>Show Full Source</summary>
+        <pre class="code-block"><span class="s">&quot;&quot;&quot;Loss functions for knowledge distillation.&quot;&quot;&quot;</span>
+
+<span class="k">from</span> __future__ <span class="k">import</span> annotations
+
+<span class="k">import</span> torch
+<span class="k">import</span> torch.nn <span class="k">as</span> nn
+<span class="k">import</span> torch.nn.functional <span class="k">as</span> F
+<span class="k">from</span> torch <span class="k">import</span> Tensor
+
+
+<span class="k">class</span> <span class="cl">DiceLoss</span>(nn.Module):
+    <span class="s">&quot;&quot;&quot;Dice loss for segmentation.&quot;&quot;&quot;</span>
+
+    <span class="k">def</span> <span class="f">__init__</span>(self, num_classes: int = <span class="n">4</span>, smooth: float = 1e-<span class="n">6</span>) -&gt; <span class="k">None</span>:
+        <span class="s">&quot;&quot;&quot;Initialize Dice loss.
+</span><span class="s">
+</span><span class="s">        Args:
+</span><span class="s">            num_classes: Number of segmentation classes.
+</span><span class="s">            smooth: Smoothing factor to avoid division by zero.
+</span><span class="s">        &quot;&quot;&quot;</span>
+        super().__init__()
+        self.num_classes = num_classes
+        self.smooth = smooth
+
+    <span class="k">def</span> <span class="f">forward</span>(self, logits: Tensor, targets: Tensor) -&gt; Tensor:
+        <span class="s">&quot;&quot;&quot;Compute Dice loss.
+</span><span class="s">
+</span><span class="s">        Args:
+</span><span class="s">            logits: Model output logits, (B, C, *spatial).
+</span><span class="s">            targets: Ground truth labels, (B, *spatial).
+</span><span class="s">
+</span><span class="s">        Returns:
+</span><span class="s">            Dice loss value.
+</span><span class="s">        &quot;&quot;&quot;</span>
+        dims = tuple(range(<span class="n">2</span>, logits.ndim))
+
+        logits = logits.float()
+        targets = targets.float()
+
+        prediction = F.softmax(logits, dim=<span class="n">1</span>)
+
+        one_hot = F.one_hot(targets.long(), num_classes=self.num_classes)
+        <span <span class="k">class</span>="c"># one_hot: (B, *spatial, C) -&gt; (B, C, *spatial)</span>
+        n = one_hot.ndim
+        one_hot = one_hot.permute(<span class="n">0</span>, n - <span class="n">1</span>, *range(<span class="n">1</span>, n - <span class="n">1</span>)).float()
+
+        intersection = torch.sum(prediction * one_hot, dim=dims)
+        cardinality = torch.sum(prediction + one_hot, dim=dims)
+        dice_score = (<span class="n">2</span>.<span class="n">0</span> * intersection + self.smooth) / (cardinality + self.smooth)
+
+        <span class="k">return</span> <span class="n">1</span>.<span class="n">0</span> - dice_score.mean()
+
+
+<span class="k">class</span> <span class="cl">KDLoss</span>(nn.Module):
+    <span class="s">&quot;&quot;&quot;Knowledge distillation loss combining feature, response, and task losses.
+</span><span class="s">
+</span><span class="s">    Loss = alpha_feat * feature_mse_loss + alpha_resp * response_kl_loss + alpha_task * segmentation_loss
+</span><span class="s">    &quot;&quot;&quot;</span>
+
+    <span class="k">def</span> <span class="f">__init__</span>(
+        self,
+        alpha_feat: float = <span class="n">1</span>.<span class="n">0</span>,
+        alpha_resp: float = <span class="n">1</span>.<span class="n">0</span>,
+        alpha_task: float = <span class="n">1</span>.<span class="n">0</span>,
+        temperature: float = <span class="n">4</span>.<span class="n">0</span>,
+        feature_dim_student: int = <span class="n">384</span>,
+        feature_dim_teacher: int = <span class="n">768</span>,
+    ) -&gt; <span class="k">None</span>:
+        <span class="s">&quot;&quot;&quot;Initialize KD loss.
+</span><span class="s">
+</span><span class="s">        Args:
+</span><span class="s">            alpha_feat: Weight for feature distillation loss.
+</span><span class="s">            alpha_resp: Weight for response (logit) distillation loss.
+</span><span class="s">            alpha_task: Weight for task (segmentation) loss.
+</span><span class="s">            temperature: Temperature for response distillation (softens logits).
+</span><span class="s">            feature_dim_student: Embedding dimension of student model.
+</span><span class="s">            feature_dim_teacher: Embedding dimension of teacher model.
+</span><span class="s">        &quot;&quot;&quot;</span>
+        super().__init__()
+        self.alpha_feat = alpha_feat
+        self.alpha_resp = alpha_resp
+        self.alpha_task = alpha_task
+        self.temperature = temperature
+        self.feature_dim_student = feature_dim_student
+        self.feature_dim_teacher = feature_dim_teacher
+
+        self.feature_projector = nn.Conv3d(
+            feature_dim_student,
+            feature_dim_teacher,
+            kernel_size=<span class="n">1</span>,
+            bias=<span class="k">False</span>,
+        )
+        nn.init.dirac_(self.feature_projector.weight)
+
+        self.dice_loss = DiceLoss(num_classes=<span class="n">4</span>)
+        self.ce_loss = nn.CrossEntropyLoss()
+
+    <span class="k">def</span> <span class="f">forward</span>(
+        self,
+        student_vit_output: Tensor,
+        teacher_vit_output: Tensor,
+        student_logits: Tensor,
+        teacher_logits: Tensor,
+        targets: Tensor,
+    ) -&gt; tuple[Tensor, dict[str, Tensor]]:
+        <span class="s">&quot;&quot;&quot;Compute KD loss.
+</span><span class="s">
+</span><span class="s">        Args:
+</span><span class="s">            student_vit_output: Student ViT output, (B, n_patches, embed_dim_student).
+</span><span class="s">            teacher_vit_output: Teacher ViT output, (B, n_patches, embed_dim_teacher).
+</span><span class="s">            student_logits: Student model logits, (B, C, *spatial).
+</span><span class="s">            teacher_logits: Teacher model logits, (B, C, *spatial).
+</span><span class="s">            targets: Ground truth labels, (B, *spatial).
+</span><span class="s">
+</span><span class="s">        Returns:
+</span><span class="s">            Tuple of (total_loss, loss_components_dict).
+</span><span class="s">        &quot;&quot;&quot;</span>
+        proj_student = self.feature_projector(
+            student_vit_output.permute(<span class="n">0</span>, <span class="n">2</span>, <span class="n">1</span>)[:, :, :, <span class="k">None</span>, <span class="k">None</span>]
+        )
+        proj_student = proj_student.permute(<span class="n">0</span>, <span class="n">2</span>, <span class="n">1</span>, <span class="n">3</span>, <span class="n">4</span>).squeeze(-<span class="n">1</span>).squeeze(-<span class="n">1</span>)
+
+        feature_loss = F.mse_loss(proj_student, teacher_vit_output)
+
+        <span <span class="k">class</span>="c"># Response distillation (KL-div on temperature-softened logits)</span>
+        teacher_probs = F.softmax(teacher_logits / self.temperature, dim=<span class="n">1</span>)
+        student_log_probs = F.log_softmax(student_logits / self.temperature, dim=<span class="n">1</span>)
+        response_loss = F.kl_div(
+            student_log_probs, teacher_probs, reduction=&quot;batchmean&quot;
+        ) * (self.temperature**<span class="n">2</span>)
+
+        dice_loss = self.dice_loss(student_logits, targets)
+        ce_loss = self.ce_loss(student_logits.float(), targets.long())
+        seg_loss = dice_loss + ce_loss
+
+        total_loss = (
+            self.alpha_feat * feature_loss
+            + self.alpha_resp * response_loss
+            + self.alpha_task * seg_loss
+        )
+
+        loss_components = {
+            &quot;total_loss&quot;: total_loss,
+            &quot;feature_loss&quot;: feature_loss,
+            &quot;response_loss&quot;: response_loss,
+            &quot;dice_loss&quot;: dice_loss,
+            &quot;ce_loss&quot;: ce_loss,
+            &quot;seg_loss&quot;: seg_loss,
+        }
+
+        <span class="k">return</span> total_loss, loss_components
+</pre>
+      </details>
+    </section>
+
+    <section id="src-trainer-py">
+      <div class="sec-header">
+        <h2>KD Trainer</h2>
+        <span class="file-path">src/trainer.py</span>
+      </div>
+      <div class="summary">
+  <h3>Summary</h3>
+  <p>The core training engine. Registers forward hooks to capture intermediate ViT outputs, runs the train/validation loops, and saves checkpoints for the best model.</p>
+  <p class="meta"><strong>Key items:</strong> <code>HybridDistillationTrainer</code></p>
+  <p class="meta"><strong>Primary inputs:</strong> <code>KDLoss</code>, <code>RunConfig</code></p>
+  <p class="meta"><strong>Primary outputs / side-effects:</strong> Iterates over DataLoaders, optimises student + loss projector</p>
+</div>
+      <details>
+        <summary>Show Full Source</summary>
+        <pre class="code-block"><span class="s">&quot;&quot;&quot;Knowledge distillation trainer for cardiac MRI segmentation.&quot;&quot;&quot;</span>
+
+<span class="k">from</span> __future__ <span class="k">import</span> annotations
+
+<span class="k">from</span> pathlib <span class="k">import</span> Path
+<span class="k">from</span> typing <span class="k">import</span> Any
+
+<span class="k">import</span> torch
+<span class="k">from</span> torch <span class="k">import</span> Tensor, nn
+<span class="k">from</span> torch.utils.data <span class="k">import</span> DataLoader
+<span class="k">from</span> tqdm <span class="k">import</span> tqdm
+
+<span class="k">from</span> cinema.log <span class="k">import</span> get_logger
+<span class="k">from</span> src.args <span class="k">import</span> RunConfig
+<span class="k">from</span> src.constants <span class="k">import</span> Task
+<span class="k">from</span> src.losses <span class="k">import</span> KDLoss
+
+logger = get_logger(__name__)
+
+
+<span class="k">class</span> <span class="cl">HybridDistillationTrainer</span>:
+    <span class="s">&quot;&quot;&quot;Knowledge distillation trainer orchestrating teacher-student training.
+</span><span class="s">
+</span><span class="s">    Expects pre-built frozen ``teacher`` and trainable ``student`` models
+</span><span class="s">    (typically :class:`cinema.ConvUNetR` instances) and a typed
+</span><span class="s">    :class:`~src.args.RunConfig`.
+</span><span class="s">
+</span><span class="s">    Hooks are registered on both models&#x27; ``encoder`` modules to capture
+</span><span class="s">    intermediate ViT outputs for feature distillation.
+</span><span class="s">    &quot;&quot;&quot;</span>
+
+    <span class="k">def</span> <span class="f">__init__</span>(
+        self,
+        teacher: nn.Module,
+        student: nn.Module,
+        config: RunConfig,
+        device: torch.device | <span class="k">None</span> = <span class="k">None</span>,
+    ) -&gt; <span class="k">None</span>:
+        <span class="s">&quot;&quot;&quot;Initialize the KD trainer.
+</span><span class="s">
+</span><span class="s">        Args:
+</span><span class="s">            teacher: Frozen teacher model (e.g. ConvUNetR).
+</span><span class="s">            student: Trainable student model (e.g. ConvUNetR).
+</span><span class="s">            config: Typed run configuration.
+</span><span class="s">            device: Device to train on. Auto-detects CUDA if None.
+</span><span class="s">
+</span><span class="s">        Raises:
+</span><span class="s">            ValueError: If ``config.task`` is not ``Task.SEGMENTATION``.
+</span><span class="s">        &quot;&quot;&quot;</span>
+        self.device = device <span class="k">or</span> torch.device(
+            &quot;cuda&quot; <span class="k">if</span> torch.cuda.is_available() <span class="k">else</span> &quot;cpu&quot;
+        )
+        self.config = config
+        self.primary_view = config.views[<span class="n">0</span>]
+
+        <span class="k">if</span> config.task != Task.SEGMENTATION:
+            <span class="k">raise</span> ValueError(
+                f&quot;KDTrainer currently only supports segmentation, got {config.task}&quot;
+            )
+
+        self.teacher = teacher.to(self.device)
+        self.student = student.to(self.device)
+
+        <span <span class="k">class</span>="c"># Freeze teacher</span>
+        <span class="k">for</span> param <span class="k">in</span> self.teacher.parameters():
+            param.requires_grad_(<span class="k">False</span>)
+        self.teacher.eval()
+
+        <span <span class="k">class</span>="c"># Hooks <span class="k">for</span> feature extraction</span>
+        self._teacher_vit_output: Tensor | <span class="k">None</span> = <span class="k">None</span>
+        self._student_vit_output: Tensor | <span class="k">None</span> = <span class="k">None</span>
+        self._register_hooks()
+
+        <span <span class="k">class</span>="c"># Infer embedding dimensions <span class="k">from</span> cls token</span>
+        teacher_embed_dim = int(self.teacher.encoder.cls_token.shape[-<span class="n">1</span>])
+        student_embed_dim = int(self.student.encoder.cls_token.shape[-<span class="n">1</span>])
+
+        self.kd_loss = KDLoss(
+            alpha_feat=config.alpha_feat,
+            alpha_resp=config.alpha_resp,
+            alpha_task=config.alpha_task,
+            temperature=config.temperature,
+            feature_dim_student=student_embed_dim,
+            feature_dim_teacher=teacher_embed_dim,
+        )
+        self.kd_loss.to(self.device)
+
+        self.optimizer = torch.optim.AdamW(
+            list(self.student.parameters()) + list(self.kd_loss.parameters()),
+            lr=config.lr,
+            weight_decay=<span class="n">0</span>.<span class="n">01</span>,
+        )
+        self.scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(
+            self.optimizer, T_max=config.epochs, eta_min=1e-<span class="n">6</span>
+        )
+
+        self.epoch = <span class="n">0</span>
+        self.best_val_dice = <span class="n">0</span>.<span class="n">0</span>
+
+        student_params = sum(p.numel() <span class="k">for</span> p <span class="k">in</span> self.student.parameters())
+        teacher_params = sum(p.numel() <span class="k">for</span> p <span class="k">in</span> self.teacher.parameters())
+        logger.info(f&quot;Student model: {student_params:,} parameters&quot;)
+        logger.info(f&quot;Teacher model: {teacher_params:,} parameters&quot;)
+        logger.info(f&quot;Compression ratio: {teacher_params / student_params:.2f}x&quot;)
+
+    <span class="k">def</span> <span class="f">_register_hooks</span>(self) -&gt; <span class="k">None</span>:
+        <span class="s">&quot;&quot;&quot;Register forward hooks on teacher and student encoders.&quot;&quot;&quot;</span>
+
+        <span class="k">def</span> <span class="f">teacher_hook</span>(
+            module: nn.Module,
+            input: tuple[Any, ...],
+            output: Tensor,
+        ) -&gt; <span class="k">None</span>:
+            self._teacher_vit_output = output
+
+        <span class="k">def</span> <span class="f">student_hook</span>(
+            module: nn.Module,
+            input: tuple[Any, ...],
+            output: Tensor,
+        ) -&gt; <span class="k">None</span>:
+            self._student_vit_output = output
+
+        <span class="k">if</span> <span class="k">not</span> hasattr(self.teacher, &quot;encoder&quot;):
+            <span class="k">raise</span> AttributeError(&quot;Teacher model has no &<span <span class="k">class</span>="c">#x27;encoder&#x27; attribute&quot;)</span>
+        <span class="k">if</span> <span class="k">not</span> hasattr(self.student, &quot;encoder&quot;):
+            <span class="k">raise</span> AttributeError(&quot;Student model has no &<span <span class="k">class</span>="c">#x27;encoder&#x27; attribute&quot;)</span>
+
+        self.teacher.encoder.register_forward_hook(teacher_hook)
+        self.student.encoder.register_forward_hook(student_hook)
+
+    <span class="k">def</span> <span class="f">train_step</span>(
+        self,
+        image_dict: dict[str, Tensor],
+        label_dict: dict[str, Tensor],
+    ) -&gt; dict[str, Tensor]:
+        <span class="s">&quot;&quot;&quot;Execute a single training step.
+</span><span class="s">
+</span><span class="s">        Args:
+</span><span class="s">            image_dict: Input images per view.
+</span><span class="s">            label_dict: Ground truth labels per view.
+</span><span class="s">
+</span><span class="s">        Returns:
+</span><span class="s">            Dictionary of loss components.
+</span><span class="s">        &quot;&quot;&quot;</span>
+        self.optimizer.zero_grad()
+
+        image_dict = {k: v.to(self.device) <span class="k">for</span> k, v <span class="k">in</span> image_dict.items()}
+        label_dict = {k: v.to(self.device) <span class="k">for</span> k, v <span class="k">in</span> label_dict.items()}
+
+        <span <span class="k">class</span>="c"># Teacher forward (frozen)</span>
+        self._teacher_vit_output = <span class="k">None</span>
+        <span class="k">with</span> torch.no_grad():
+            teacher_logits = self.teacher(image_dict)
+
+        teacher_vit_output = self._teacher_vit_output
+        <span class="k">if</span> teacher_vit_output <span class="k">is</span> <span class="k">None</span>:
+            <span class="k">raise</span> RuntimeError(&quot;Failed to extract teacher ViT output — hook <span class="k">not</span> called&quot;)
+
+        <span <span class="k">class</span>="c"># Student forward</span>
+        self._student_vit_output = <span class="k">None</span>
+        student_logits = self.student(image_dict)
+
+        student_vit_output = self._student_vit_output
+        <span class="k">if</span> student_vit_output <span class="k">is</span> <span class="k">None</span>:
+            <span class="k">raise</span> RuntimeError(&quot;Failed to extract student ViT output — hook <span class="k">not</span> called&quot;)
+
+        <span <span class="k">class</span>="c"># Extract primary view logits <span class="k">and</span> labels</span>
+        student_logits_view = student_logits[self.primary_view]
+        teacher_logits_view = teacher_logits[self.primary_view]
+        targets = label_dict[self.primary_view]
+
+        <span <span class="k">class</span>="c"># Squeeze singleton channel dimension <span class="k">if</span> present</span>
+        <span class="k">if</span> targets.dim() &gt; student_logits_view.dim() - <span class="n">1</span>:
+            targets = targets.squeeze(<span class="n">1</span>)
+
+        total_loss, loss_components = self.kd_loss(
+            student_vit_output=student_vit_output,
+            teacher_vit_output=teacher_vit_output,
+            student_logits=student_logits_view,
+            teacher_logits=teacher_logits_view,
+            targets=targets,
+        )
+
+        total_loss.backward()
+        self.optimizer.step()
+
+        <span class="k">return</span> loss_components
+
+    <span class="k">def</span> <span class="f">validate</span>(
+        self,
+        val_loader: DataLoader,
+    ) -&gt; dict[str, float]:
+        <span class="s">&quot;&quot;&quot;Run validation.
+</span><span class="s">
+</span><span class="s">        Args:
+</span><span class="s">            val_loader: Validation data loader.
+</span><span class="s">
+</span><span class="s">        Returns:
+</span><span class="s">            Dictionary of validation metrics.
+</span><span class="s">        &quot;&quot;&quot;</span>
+        self.student.eval()
+        total_dice = <span class="n">0</span>.<span class="n">0</span>
+        total_samples = <span class="n">0</span>
+
+        <span class="k">with</span> torch.no_grad():
+            <span class="k">for</span> image_dict, label_dict <span class="k">in</span> val_loader:
+                image_dict = {k: v.to(self.device) <span class="k">for</span> k, v <span class="k">in</span> image_dict.items()}
+                label_dict = {k: v.to(self.device) <span class="k">for</span> k, v <span class="k">in</span> label_dict.items()}
+
+                student_logits = self.student(image_dict)
+                student_logits_view = student_logits[self.primary_view]
+                targets = label_dict[self.primary_view]
+
+                <span <span class="k">class</span>="c"># Squeeze singleton channel dimension <span class="k">if</span> present</span>
+                <span class="k">if</span> targets.dim() &gt; student_logits_view.dim() - <span class="n">1</span>:
+                    targets = targets.squeeze(<span class="n">1</span>)
+
+                pred_labels = torch.argmax(student_logits_view, dim=<span class="n">1</span>)
+                dice = self._compute_dice(pred_labels, targets)
+                total_dice += dice * targets.shape[<span class="n">0</span>]
+                total_samples += targets.shape[<span class="n">0</span>]
+
+        avg_dice = total_dice / total_samples <span class="k">if</span> total_samples &gt; <span class="n">0</span> <span class="k">else</span> <span class="n">0</span>.<span class="n">0</span>
+        <span class="k">return</span> {&quot;val_dice&quot;: avg_dice}
+
+    <span class="k">def</span> <span class="f">_compute_dice</span>(
+        self,
+        pred: Tensor,
+        target: Tensor,
+        num_classes: int = <span class="n">4</span>,
+    ) -&gt; float:
+        <span class="s">&quot;&quot;&quot;Compute average Dice score across classes.
+</span><span class="s">
+</span><span class="s">        Args:
+</span><span class="s">            pred: Predicted labels, (B, *spatial).
+</span><span class="s">            target: Ground truth labels, (B, *spatial).
+</span><span class="s">            num_classes: Number of classes.
+</span><span class="s">
+</span><span class="s">        Returns:
+</span><span class="s">            Average Dice score.
+</span><span class="s">        &quot;&quot;&quot;</span>
+        dice_scores = []
+        <span class="k">for</span> c <span class="k">in</span> range(num_classes):
+            pred_c = (pred == c).float()
+            target_c = (target == c).float()
+            intersection = (pred_c * target_c).sum()
+            union = pred_c.sum() + target_c.sum()
+            <span class="k">if</span> union &gt; <span class="n">0</span>:
+                dice_scores.append((<span class="n">2</span>.<span class="n">0</span> * intersection / union).item())
+        <span class="k">return</span> sum(dice_scores) / len(dice_scores) <span class="k">if</span> dice_scores <span class="k">else</span> <span class="n">0</span>.<span class="n">0</span>
+
+    <span class="k">def</span> <span class="f">train_epoch</span>(
+        self,
+        train_loader: DataLoader,
+    ) -&gt; dict[str, float]:
+        <span class="s">&quot;&quot;&quot;Train for one epoch.
+</span><span class="s">
+</span><span class="s">        Args:
+</span><span class="s">            train_loader: Training data loader.
+</span><span class="s">
+</span><span class="s">        Returns:
+</span><span class="s">            Dictionary of average training metrics.
+</span><span class="s">        &quot;&quot;&quot;</span>
+        self.student.train()
+
+        total_losses: dict[str, float] = {}
+        num_batches = <span class="n">0</span>
+
+        pbar = tqdm(train_loader, desc=f&quot;Epoch {self.epoch}&quot;)
+        <span class="k">for</span> image_dict, label_dict <span class="k">in</span> pbar:
+            loss_components = self.train_step(image_dict, label_dict)
+
+            <span class="k">for</span> k, v <span class="k">in</span> loss_components.items():
+                <span class="k">if</span> isinstance(v, Tensor):
+                    v = v.item()
+                total_losses[k] = total_losses.get(k, <span class="n">0</span>.<span class="n">0</span>) + v
+
+            num_batches += <span class="n">1</span>
+            pbar.set_postfix(
+                {k: f&quot;{v / num_batches:.4f}&quot; <span class="k">for</span> k, v <span class="k">in</span> total_losses.items()}
+            )
+
+        avg_losses = {k: v / num_batches <span class="k">for</span> k, v <span class="k">in</span> total_losses.items()}
+        <span class="k">return</span> avg_losses
+
+    <span class="k">def</span> <span class="f">fit</span>(
+        self,
+        train_loader: DataLoader,
+        val_loader: DataLoader | <span class="k">None</span> = <span class="k">None</span>,
+    ) -&gt; <span class="k">None</span>:
+        <span class="s">&quot;&quot;&quot;Run the full training loop.
+</span><span class="s">
+</span><span class="s">        Args:
+</span><span class="s">            train_loader: Training data loader.
+</span><span class="s">            val_loader: Optional validation data loader.
+</span><span class="s">        &quot;&quot;&quot;</span>
+        self.config.output_dir.mkdir(parents=<span class="k">True</span>, exist_ok=<span class="k">True</span>)
+
+        <span class="k">for</span> epoch <span class="k">in</span> range(self.epoch, self.config.epochs):
+            self.epoch = epoch
+
+            train_metrics = self.train_epoch(train_loader)
+            logger.info(
+                f&quot;Epoch {epoch} — &quot;
+                + &quot;, &quot;.join(f&quot;{k}: {v:.4f}&quot; <span class="k">for</span> k, v <span class="k">in</span> train_metrics.items())
+            )
+
+            <span class="k">if</span> val_loader <span class="k">is</span> <span class="k">not</span> <span class="k">None</span> <span class="k">and</span> epoch % self.config.eval_interval == <span class="n">0</span>:
+                val_metrics = self.validate(val_loader)
+                logger.info(
+                    f&quot;Epoch {epoch} — Validation Dice: {val_metrics[&<span <span class="k">class</span>="c">#x27;val_dice&#x27;]:.4f}&quot;</span>
+                )
+
+                <span class="k">if</span> val_metrics[&quot;val_dice&quot;] &gt; self.best_val_dice:
+                    self.best_val_dice = val_metrics[&quot;val_dice&quot;]
+                    self.save_checkpoint(self.config.output_dir / &quot;best_model.pt&quot;)
+
+            self.scheduler.step()
+
+        self.save_checkpoint(self.config.output_dir / &quot;final_model.pt&quot;)
+        logger.info(&quot;Training complete!&quot;)
+
+    <span class="k">def</span> <span class="f">save_checkpoint</span>(self, filepath: Path | str) -&gt; <span class="k">None</span>:
+        <span class="s">&quot;&quot;&quot;Save a training checkpoint.
+</span><span class="s">
+</span><span class="s">        Args:
+</span><span class="s">            filepath: Path to save the checkpoint.
+</span><span class="s">        &quot;&quot;&quot;</span>
+        filepath = Path(filepath)
+        checkpoint = {
+            &quot;epoch&quot;: self.epoch,
+            &quot;student_state_dict&quot;: self.student.state_dict(),
+            &quot;kd_loss_state_dict&quot;: self.kd_loss.state_dict(),
+            &quot;optimizer_state_dict&quot;: self.optimizer.state_dict(),
+            &quot;scheduler_state_dict&quot;: self.scheduler.state_dict(),
+            &quot;best_val_dice&quot;: self.best_val_dice,
+        }
+        torch.save(checkpoint, filepath)
+        logger.info(f&quot;Checkpoint saved to {filepath}&quot;)
+
+    <span class="k">def</span> <span class="f">load_checkpoint</span>(self, filepath: Path | str) -&gt; <span class="k">None</span>:
+        <span class="s">&quot;&quot;&quot;Load a training checkpoint.
+</span><span class="s">
+</span><span class="s">        Args:
+</span><span class="s">            filepath: Path to the checkpoint file.
+</span><span class="s">        &quot;&quot;&quot;</span>
+        filepath = Path(filepath)
+        checkpoint = torch.load(filepath, map_location=self.device)
+
+        self.student.load_state_dict(checkpoint[&quot;student_state_dict&quot;])
+        self.kd_loss.load_state_dict(checkpoint[&quot;kd_loss_state_dict&quot;])
+        self.optimizer.load_state_dict(checkpoint[&quot;optimizer_state_dict&quot;])
+        self.scheduler.load_state_dict(checkpoint[&quot;scheduler_state_dict&quot;])
+        self.epoch = checkpoint[&quot;epoch&quot;]
+        self.best_val_dice = checkpoint[&quot;best_val_dice&quot;]
+
+        logger.info(f&quot;Checkpoint loaded <span class="k">from</span> {filepath}&quot;)
+</pre>
+      </details>
+    </section>
+
+    <section id="src-evaluate-py">
+      <div class="sec-header">
+        <h2>Evaluation Metrics</h2>
+        <span class="file-path">src/evaluate.py</span>
+      </div>
+      <div class="summary">
+  <h3>Summary</h3>
+  <p>Computes per-class and macro-averaged F1 and AUROC for segmentation models. Also prints a formatted comparison table between teacher and student.</p>
+  <p class="meta"><strong>Key items:</strong> <code>evaluate_model()</code>, <code>print_comparison()</code></p>
+  <p class="meta"><strong>Primary inputs:</strong> <code>nn.Module</code>, <code>DataLoader</code></p>
+  <p class="meta"><strong>Primary outputs / side-effects:</strong> Used by <code>evaluate.py</code> CLI script</p>
+</div>
+      <details>
+        <summary>Show Full Source</summary>
+        <pre class="code-block"><span class="s">&quot;&quot;&quot;Evaluation metrics for segmentation models: F1 and AUROC.&quot;&quot;&quot;</span>
+
+<span class="k">from</span> __future__ <span class="k">import</span> annotations
+
+<span class="k">import</span> numpy <span class="k">as</span> np
+<span class="k">import</span> torch
+<span class="k">import</span> torch.nn.functional <span class="k">as</span> F
+<span class="k">from</span> torch <span class="k">import</span> Tensor, nn
+<span class="k">from</span> torch.utils.data <span class="k">import</span> DataLoader
+<span class="k">from</span> tqdm <span class="k">import</span> tqdm
+
+<span class="k">from</span> cinema.log <span class="k">import</span> get_logger
+
+logger = get_logger(__name__)
+
+CLASS_NAMES = [&quot;Background&quot;, &quot;LV&quot;, &quot;MYO&quot;, &quot;RV&quot;]
+
+
+<span class="k">def</span> <span class="f">_binary_auroc</span>(scores: np.ndarray, labels: np.ndarray) -&gt; float:
+    <span class="s">&quot;&quot;&quot;Compute binary AUROC via the trapezoidal rule.
+</span><span class="s">
+</span><span class="s">    Args:
+</span><span class="s">        scores: Predicted probability scores, shape (N,).
+</span><span class="s">        labels: Binary ground-truth labels, shape (N,).
+</span><span class="s">
+</span><span class="s">    Returns:
+</span><span class="s">        AUROC value in [0, 1], or nan if only one class present.
+</span><span class="s">    &quot;&quot;&quot;</span>
+    n_pos = labels.sum()
+    n_neg = len(labels) - n_pos
+    <span class="k">if</span> n_pos == <span class="n">0</span> <span class="k">or</span> n_neg == <span class="n">0</span>:
+        <span class="k">return</span> float(&quot;nan&quot;)
+
+    order = np.argsort(scores)[::-<span class="n">1</span>]
+    labels_sorted = labels[order]
+
+    tpr = np.concatenate([[<span class="n">0</span>.<span class="n">0</span>], np.cumsum(labels_sorted) / n_pos])
+    fpr = np.concatenate([[<span class="n">0</span>.<span class="n">0</span>], np.cumsum(<span class="n">1</span> - labels_sorted) / n_neg])
+    <span class="k">return</span> float(np.trapezoid(tpr, fpr))
+
+
+<span class="k">def</span> <span class="f">evaluate_model</span>(
+    model: nn.Module,
+    val_loader: DataLoader,
+    device: torch.device,
+    view: str,
+    num_classes: int = <span class="n">4</span>,
+) -&gt; dict[str, float | list[float]]:
+    <span class="s">&quot;&quot;&quot;Evaluate a segmentation model on the validation set.
+</span><span class="s">
+</span><span class="s">    Computes per-class and macro-averaged F1 score and AUROC.
+</span><span class="s">
+</span><span class="s">    Args:
+</span><span class="s">        model: Model to evaluate (must accept image_dict and return logit_dict).
+</span><span class="s">        val_loader: Validation DataLoader yielding (image_dict, label_dict).
+</span><span class="s">        device: Device to run inference on.
+</span><span class="s">        view: Primary view key used to extract logits/labels (e.g. &quot;sax&quot;).
+</span><span class="s">        num_classes: Number of segmentation classes.
+</span><span class="s">
+</span><span class="s">    Returns:
+</span><span class="s">        Dictionary with keys:
+</span><span class="s">            - &quot;f1_per_class&quot;: list of F1 per class
+</span><span class="s">            - &quot;f1_macro&quot;: macro-averaged F1 (excludes nan)
+</span><span class="s">            - &quot;auroc_per_class&quot;: list of AUROC per class
+</span><span class="s">            - &quot;auroc_macro&quot;: macro-averaged AUROC (excludes nan)
+</span><span class="s">    &quot;&quot;&quot;</span>
+    model.eval()
+
+    <span <span class="k">class</span>="c"># Accumulators (CPU, float16 <span class="k">for</span> memory efficiency)</span>
+    all_probs: list[np.ndarray] = []   <span <span class="k">class</span>="c"># (N, C) per batch, concatenated</span>
+    all_labels: list[np.ndarray] = []  <span <span class="k">class</span>="c"># (N,)   per batch, concatenated</span>
+
+    <span <span class="k">class</span>="c"># Per-<span class="k">class</span> <span class="cl">TP</span>/FP/FN <span class="k">for</span> F1</span>
+    tp = np.zeros(num_classes, dtype=np.float64)
+    fp = np.zeros(num_classes, dtype=np.float64)
+    fn = np.zeros(num_classes, dtype=np.float64)
+
+    <span class="k">with</span> torch.no_grad():
+        <span class="k">for</span> image_dict, label_dict <span class="k">in</span> tqdm(val_loader, desc=f&quot;Evaluating ({view})&quot;, leave=<span class="k">False</span>):
+            image_dict = {k: v.to(device) <span class="k">for</span> k, v <span class="k">in</span> image_dict.items()}
+            targets = label_dict[view].to(device)
+
+            logits = model(image_dict)[view]
+
+            <span <span class="k">class</span>="c"># Squeeze singleton channel dim <span class="k">if</span> present</span>
+            <span class="k">if</span> targets.dim() == logits.dim():
+                targets = targets.squeeze(<span class="n">1</span>)
+
+            probs = F.softmax(logits, dim=<span class="n">1</span>)  <span <span class="k">class</span>="c"># (B, C, *spatial)</span>
+            preds = torch.argmax(probs, dim=<span class="n">1</span>)  <span <span class="k">class</span>="c"># (B, *spatial)</span>
+
+            <span <span class="k">class</span>="c"># Flatten spatial dims: (B, C, *spatial) → (N, C)</span>
+            b, c = probs.shape[:<span class="n">2</span>]
+            probs_flat = probs.reshape(b, c, -<span class="n">1</span>).permute(<span class="n">0</span>, <span class="n">2</span>, <span class="n">1</span>).reshape(-<span class="n">1</span>, c)
+            labels_flat = targets.reshape(-<span class="n">1</span>)
+
+            all_probs.append(probs_flat.cpu().to(torch.float16).numpy())
+            all_labels.append(labels_flat.cpu().numpy().astype(np.int32))
+
+            <span <span class="k">class</span>="c"># Accumulate TP/FP/FN</span>
+            preds_np = preds.cpu().numpy().reshape(-<span class="n">1</span>)
+            labels_np = labels_flat.cpu().numpy().reshape(-<span class="n">1</span>)
+            <span class="k">for</span> c_idx <span class="k">in</span> range(num_classes):
+                pred_c = preds_np == c_idx
+                true_c = labels_np == c_idx
+                tp[c_idx] += (pred_c &amp; true_c).sum()
+                fp[c_idx] += (pred_c &amp; ~true_c).sum()
+                fn[c_idx] += (~pred_c &amp; true_c).sum()
+
+    <span <span class="k">class</span>="c"># F1 per <span class="k">class</span></span>
+    f1_per_class: list[float] = []
+    <span class="k">for</span> c_idx <span class="k">in</span> range(num_classes):
+        denom = <span class="n">2</span> * tp[c_idx] + fp[c_idx] + fn[c_idx]
+        f1 = (<span class="n">2</span> * tp[c_idx] / denom).item() <span class="k">if</span> denom &gt; <span class="n">0</span> <span class="k">else</span> float(&quot;nan&quot;)
+        f1_per_class.append(f1)
+
+    valid_f1 = [v <span class="k">for</span> v <span class="k">in</span> f1_per_class <span class="k">if</span> <span class="k">not</span> np.isnan(v)]
+    f1_macro = float(np.mean(valid_f1)) <span class="k">if</span> valid_f1 <span class="k">else</span> float(&quot;nan&quot;)
+
+    <span <span class="k">class</span>="c"># AUROC per <span class="k">class</span> (one-vs-rest)</span>
+    all_probs_np = np.concatenate(all_probs, axis=<span class="n">0</span>).astype(np.float32)  <span <span class="k">class</span>="c"># (N, C)</span>
+    all_labels_np = np.concatenate(all_labels, axis=<span class="n">0</span>)                    <span <span class="k">class</span>="c"># (N,)</span>
+
+    auroc_per_class: list[float] = []
+    <span class="k">for</span> c_idx <span class="k">in</span> range(num_classes):
+        scores = all_probs_np[:, c_idx]
+        binary_labels = (all_labels_np == c_idx).astype(np.float32)
+        auroc_per_class.append(_binary_auroc(scores, binary_labels))
+
+    valid_auroc = [v <span class="k">for</span> v <span class="k">in</span> auroc_per_class <span class="k">if</span> <span class="k">not</span> np.isnan(v)]
+    auroc_macro = float(np.mean(valid_auroc)) <span class="k">if</span> valid_auroc <span class="k">else</span> float(&quot;nan&quot;)
+
+    <span class="k">return</span> {
+        &quot;f1_per_class&quot;: f1_per_class,
+        &quot;f1_macro&quot;: f1_macro,
+        &quot;auroc_per_class&quot;: auroc_per_class,
+        &quot;auroc_macro&quot;: auroc_macro,
+    }
+
+
+<span class="k">def</span> <span class="f">print_comparison</span>(
+    teacher_metrics: dict[str, float | list[float]],
+    student_metrics: dict[str, float | list[float]],
+    num_classes: int = <span class="n">4</span>,
+) -&gt; <span class="k">None</span>:
+    <span class="s">&quot;&quot;&quot;Print a formatted comparison table of teacher vs student metrics.
+</span><span class="s">
+</span><span class="s">    Args:
+</span><span class="s">        teacher_metrics: Metrics dict from :func:`evaluate_model` for teacher.
+</span><span class="s">        student_metrics: Metrics dict from :func:`evaluate_model` for student.
+</span><span class="s">        num_classes: Number of segmentation classes.
+</span><span class="s">    &quot;&quot;&quot;</span>
+    col_w = <span class="n">12</span>
+
+    <span class="k">def</span> <span class="f">fmt</span>(v: float) -&gt; str:
+        <span class="k">return</span> f&quot;{v:.4f}&quot; <span class="k">if</span> <span class="k">not</span> np.isnan(v) <span class="k">else</span> &quot;  nan &quot;
+
+    header = f&quot;{&<span <span class="k">class</span>="c">#x27;Metric&#x27;:&lt;<span class="n">22</span>} {&#x27;Teacher&#x27;:&gt;{col_w}} {&#x27;Student&#x27;:&gt;{col_w}} {&#x27;Delta&#x27;:&gt;{col_w}}&quot;</span>
+    print(&quot;\n&quot; + &quot;=&quot; * len(header))
+    print(header)
+    print(&quot;-&quot; * len(header))
+
+    <span <span class="k">class</span>="c"># F1 per <span class="k">class</span></span>
+    f1_t = teacher_metrics[&quot;f1_per_class&quot;]
+    f1_s = student_metrics[&quot;f1_per_class&quot;]
+    <span class="k">for</span> i <span class="k">in</span> range(num_classes):
+        name = f&quot;F1  {CLASS_NAMES[i] <span class="k">if</span> i &lt; len(CLASS_NAMES) <span class="k">else</span> i}&quot;
+        delta = f1_s[i] - f1_t[i] <span class="k">if</span> <span class="k">not</span> (np.isnan(f1_s[i]) <span class="k">or</span> np.isnan(f1_t[i])) <span class="k">else</span> float(&quot;nan&quot;)
+        print(f&quot;{name:&lt;<span class="n">22</span>} {fmt(f1_t[i]):&gt;{col_w}} {fmt(f1_s[i]):&gt;{col_w}} {fmt(delta):&gt;{col_w}}&quot;)
+
+    f1_t_mac = teacher_metrics[&quot;f1_macro&quot;]
+    f1_s_mac = student_metrics[&quot;f1_macro&quot;]
+    delta_mac = f1_s_mac - f1_t_mac <span class="k">if</span> <span class="k">not</span> (np.isnan(f1_s_mac) <span class="k">or</span> np.isnan(f1_t_mac)) <span class="k">else</span> float(&quot;nan&quot;)
+    print(f&quot;{&<span <span class="k">class</span>="c">#x27;F1  Macro&#x27;:&lt;<span class="n">22</span>} {fmt(f1_t_mac):&gt;{col_w}} {fmt(f1_s_mac):&gt;{col_w}} {fmt(delta_mac):&gt;{col_w}}&quot;)</span>
+
+    print(&quot;-&quot; * len(header))
+
+    <span <span class="k">class</span>="c"># AUROC per <span class="k">class</span></span>
+    auc_t = teacher_metrics[&quot;auroc_per_class&quot;]
+    auc_s = student_metrics[&quot;auroc_per_class&quot;]
+    <span class="k">for</span> i <span class="k">in</span> range(num_classes):
+        name = f&quot;AUROC {CLASS_NAMES[i] <span class="k">if</span> i &lt; len(CLASS_NAMES) <span class="k">else</span> i}&quot;
+        delta = auc_s[i] - auc_t[i] <span class="k">if</span> <span class="k">not</span> (np.isnan(auc_s[i]) <span class="k">or</span> np.isnan(auc_t[i])) <span class="k">else</span> float(&quot;nan&quot;)
+        print(f&quot;{name:&lt;<span class="n">22</span>} {fmt(auc_t[i]):&gt;{col_w}} {fmt(auc_s[i]):&gt;{col_w}} {fmt(delta):&gt;{col_w}}&quot;)
+
+    auc_t_mac = teacher_metrics[&quot;auroc_macro&quot;]
+    auc_s_mac = student_metrics[&quot;auroc_macro&quot;]
+    delta_auc_mac = auc_s_mac - auc_t_mac <span class="k">if</span> <span class="k">not</span> (np.isnan(auc_s_mac) <span class="k">or</span> np.isnan(auc_t_mac)) <span class="k">else</span> float(&quot;nan&quot;)
+    print(f&quot;{&<span <span class="k">class</span>="c">#x27;AUROC Macro&#x27;:&lt;<span class="n">22</span>} {fmt(auc_t_mac):&gt;{col_w}} {fmt(auc_s_mac):&gt;{col_w}} {fmt(delta_auc_mac):&gt;{col_w}}&quot;)</span>
+
+    print(&quot;=&quot; * len(header) + &quot;\n&quot;)
+</pre>
+      </details>
+    </section>
+    </main>
+
+    <footer>
+      Generated 2026-05-26 16:30:54 UTC &middot; build/knowledge-distillation/
+    </footer>
+    </body>
+    </html>
