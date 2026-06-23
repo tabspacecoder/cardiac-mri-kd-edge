@@ -1,6 +1,5 @@
 """Argument parsing and typed config for the knowledge distillation pipeline."""
 
-
 import argparse
 from dataclasses import dataclass
 from pathlib import Path
@@ -34,7 +33,9 @@ class RunConfig:
     eval_interval: int
 
     # ---- Loss weights ----
-    alpha_feat: float
+    alpha_skip: float
+    alpha_block: float
+    alpha_attn: float
     alpha_resp: float
     alpha_task: float
     temperature: float
@@ -90,7 +91,7 @@ def parse_args() -> RunConfig:
         type=Path,
         default=None,
         help="Root directory for pre-processed NIfTI files. "
-             "If omitted, data is downloaded from HuggingFace.",
+        "If omitted, data is downloaded from HuggingFace.",
     )
     parser.add_argument(
         "--download",
@@ -141,10 +142,22 @@ def parse_args() -> RunConfig:
 
     # ---- Loss weights ----
     parser.add_argument(
-        "--alpha-feat",
+        "--alpha-skip",
+        type=float,
+        default=0.5,
+        help="Weight for skip-connection distillation loss",
+    )
+    parser.add_argument(
+        "--alpha-block",
         type=float,
         default=1.0,
-        help="Weight for feature distillation loss",
+        help="Weight for per-block transformer feature distillation loss",
+    )
+    parser.add_argument(
+        "--alpha-attn",
+        type=float,
+        default=0.5,
+        help="Weight for attention map distillation loss",
     )
     parser.add_argument(
         "--alpha-resp",
@@ -187,7 +200,9 @@ def parse_args() -> RunConfig:
         lr=ns.lr,
         workers=ns.workers,
         eval_interval=ns.eval_interval,
-        alpha_feat=ns.alpha_feat,
+        alpha_skip=ns.alpha_skip,
+        alpha_block=ns.alpha_block,
+        alpha_attn=ns.alpha_attn,
         alpha_resp=ns.alpha_resp,
         alpha_task=ns.alpha_task,
         temperature=ns.temperature,

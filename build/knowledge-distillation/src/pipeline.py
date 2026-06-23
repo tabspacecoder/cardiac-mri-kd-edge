@@ -8,7 +8,7 @@ from src.constants import Datasets, Task
 from src.datasets import build_dataloader
 from src.student import build_student
 from src.teacher import load_teacher
-from src.trainer import KDTrainer
+from src.trainer import HybridDistillationTrainer
 
 logger = get_logger(__name__)
 
@@ -20,7 +20,7 @@ def run(config: RunConfig) -> None:
         1. Load a frozen teacher from HuggingFace.
         2. Build a smaller student derived from the teacher config.
         3. Construct train/val DataLoaders.
-        4. Run distillation training via :class:`~src.trainer.KDTrainer`.
+        4. Run distillation training via :class:`~src.trainer.HybridDistillationTrainer`.
 
     Args:
         config: Typed run configuration (see :class:`~src.args.RunConfig`).
@@ -73,5 +73,5 @@ def run(config: RunConfig) -> None:
         force_download=config.download,
     )
 
-    trainer = KDTrainer(teacher=teacher, student=student, config=config, device=device)
+    trainer = HybridDistillationTrainer(teacher=teacher, student=student, config=config, device=device)
     trainer.fit(train_loader, val_loader)
