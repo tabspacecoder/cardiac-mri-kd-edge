@@ -6,7 +6,6 @@ import argparse
 from pathlib import Path
 
 import torch
-
 from cinema.log import get_logger
 from src.constants import Datasets, Task, View
 from src.datasets import build_dataloader
@@ -57,24 +56,16 @@ def parse_args() -> argparse.Namespace:
         "--checkpoint",
         type=Path,
         default=None,
-        help="Path to student checkpoint (.pt). If omitted, evaluates an untrained student.",
+        help="Path to student checkpoint (.pt).",
     )
     parser.add_argument(
         "--data-dir",
         type=Path,
         default=None,
-        help="Root dir for pre-processed NIfTI files. Downloads from HF if omitted.",
+        help="Root dir for pre-processed NIfTI files.",
     )
-    parser.add_argument(
-        "--batch-size",
-        type=int,
-        default=2,
-    )
-    parser.add_argument(
-        "--workers",
-        type=int,
-        default=4,
-    )
+    parser.add_argument("--batch-size", type=int, default=2)
+    parser.add_argument("--workers", type=int, default=4)
     return parser.parse_args()
 
 
@@ -86,8 +77,13 @@ def main() -> None:
 
     views = [args.view]
 
-    logger.info(f"Loading teacher (dataset={args.dataset}, view={args.view}, seed={args.seed})")
-    teacher = load_teacher(args.dataset, args.view, task=Task.SEGMENTATION, seed=args.seed)
+    logger.info(
+        f"Loading teacher (dataset={args.dataset}, "
+        f"view={args.view}, seed={args.seed})"
+    )
+    teacher = load_teacher(
+        args.dataset, args.view, task=Task.SEGMENTATION, seed=args.seed
+    )
     teacher = teacher.to(device)
 
     logger.info(f"Building student (preset={args.preset})")
@@ -100,14 +96,22 @@ def main() -> None:
 
     if args.checkpoint is not None:
         logger.info(f"Loading student weights from {args.checkpoint}")
-        checkpoint = torch.load(args.checkpoint, map_location=device, weights_only=True)
+        checkpoint = torch.load(
+            args.checkpoint, map_location=device, weights_only=True
+        )
         student.load_state_dict(checkpoint["student_state_dict"])
     else:
-        logger.warning("No checkpoint provided — evaluating an untrained (random-weight) student")
+        logger.warning(
+            "No checkpoint provided — evaluating untrained student"
+        )
 
     student = student.to(device)
 
-    primary_data_cfg = student_config.data.sax if args.view == View.SAX else student_config.data.lax
+    primary_data_cfg = (
+        student_config.data.sax
+        if args.view == View.SAX
+        else student_config.data.lax
+    )
     patch_size = tuple(primary_data_cfg.patch_size)
 
     logger.info("Building validation DataLoader …")
@@ -122,7 +126,7 @@ def main() -> None:
         force_download=False,
     )
 
-    view_str = str(args.view)  # View is StrEnum, str() returns the value e.g. "sax"
+    view_str = str(args.view)
 
     logger.info("Evaluating teacher …")
     teacher_metrics = evaluate_model(teacher, val_loader, device, view=view_str)

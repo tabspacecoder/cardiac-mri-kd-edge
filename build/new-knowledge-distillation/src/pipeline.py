@@ -18,21 +18,15 @@ def run(config: RunConfig) -> None:
 
     Steps:
         1. Load a frozen teacher from HuggingFace.
-        2. Build a smaller student derived from the teacher config.
+        2. Build a smaller CNN student derived from the teacher config.
         3. Construct train/val DataLoaders.
-        4. Run distillation training via :class:`~src.trainer.HybridDistillationTrainer`.
-
-    Args:
-        config: Typed run configuration (see :class:`~src.args.RunConfig`).
+        4. Run distillation training.
     """
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     logger.info(f"Device: {device}")
 
     config.output_dir.mkdir(parents=True, exist_ok=True)
 
-    # Teacher and student architecture derive from the primary (first) dataset.
-    # For landmark tasks the dataset key is always "landmark"; the teacher
-    # config is fetched by view, not by dataset name.
     dataset_key: Datasets = config.dataset[0]
     if config.task == Task.LANDMARK_HEATMAP:
         dataset_key = Datasets.LANDMARK
@@ -42,7 +36,9 @@ def run(config: RunConfig) -> None:
         f"Loading teacher: task={config.task}, dataset={dataset_key}, "
         f"view={primary_view}, seed={config.seed}"
     )
-    teacher = load_teacher(dataset_key, primary_view, task=config.task, seed=config.seed)
+    teacher = load_teacher(
+        dataset_key, primary_view, task=config.task, seed=config.seed
+    )
 
     logger.info(f"Building student (preset={config.preset})")
     student, student_config = build_student(
@@ -52,8 +48,6 @@ def run(config: RunConfig) -> None:
         task=config.task,
     )
 
-    # Extract spatial / channel dims from the student config.
-    # Segmentation: data.sax (3-D).  Landmark: data.lax (2-D).
     if config.task == Task.SEGMENTATION:
         primary_data_cfg = student_config.data.sax
     else:
@@ -73,5 +67,7 @@ def run(config: RunConfig) -> None:
         force_download=config.download,
     )
 
-    trainer = HybridDistillationTrainer(teacher=teacher, student=student, config=config, device=device)
+    trainer = HybridDistillationTrainer(
+        teacher=teacher, student=student, config=config, device=device
+    )
     trainer.fit(train_loader, val_loader)

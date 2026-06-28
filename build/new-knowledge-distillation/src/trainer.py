@@ -21,13 +21,13 @@ logger = get_logger(__name__)
 class HybridDistillationTrainer:
     """Knowledge distillation trainer orchestrating teacher-student training.
 
-    Expects pre-built frozen ``teacher`` and trainable ``student`` models
-    (typically :class:`cinema.ConvUNetR` instances) and a typed
-    :class:`~src.args.RunConfig`.
+    Expects pre-built frozen ``teacher`` (typically :class:`cinema.ConvUNetR`)
+    and a trainable ``student`` model (:class:`~src.student.Student`) and a
+    typed :class:`~src.args.RunConfig`.
 
     Hooks are registered on both models to capture multi-scale features
-    (skip connections, transformer blocks, and attention maps) for
-    comprehensive distillation.
+    (skip connections, and, when the student has a ViT encoder, transformer
+    blocks and attention maps) for comprehensive distillation.
     """
 
     def __init__(
@@ -75,16 +75,23 @@ class HybridDistillationTrainer:
         self._teacher_attn_outputs: list[Tensor] = []
         self._student_attn_outputs: list[Tensor] = []
 
+        self._student_has_encoder = hasattr(self.student, "encoder")
+
         self._patch_attention_modules(self.teacher)
-        self._patch_attention_modules(self.student)
+        if self._student_has_encoder:
+            self._patch_attention_modules(self.student)
 
         self._register_hooks()
 
         # Infer dimensions from model architectures
         teacher_embed_dim = int(self.teacher.encoder.cls_token.shape[-1])
-        student_embed_dim = int(self.student.encoder.cls_token.shape[-1])
         teacher_n_heads = int(self.teacher.encoder.blocks[0].attn.n_heads)
-        student_n_heads = int(self.student.encoder.blocks[0].attn.n_heads)
+        if self._student_has_encoder:
+            student_embed_dim = int(self.student.encoder.cls_token.shape[-1])
+            student_n_heads = int(self.student.encoder.blocks[0].attn.n_heads)
+        else:
+            student_embed_dim = 1
+            student_n_heads = 1
 
         # Skip feature channel dimensions
         teacher_skip_dims = self._get_skip_dims(self.teacher)
@@ -95,10 +102,14 @@ class HybridDistillationTrainer:
 
         # Depth alignment for blocks and attention
         teacher_depth = len(self.teacher.encoder.blocks)
-        student_depth = len(self.student.encoder.blocks)
-        self._teacher_block_indices = [
-            int(i * teacher_depth // student_depth) for i in range(student_depth)
-        ]
+        if self._student_has_encoder:
+            student_depth = len(self.student.encoder.blocks)
+            self._teacher_block_indices = [
+                int(i * teacher_depth // student_depth) for i in range(student_depth)
+            ]
+        else:
+            student_depth = 0
+            self._teacher_block_indices = []
         self._student_block_indices = list(range(student_depth))
 
         self.kd_loss = KDLoss(
@@ -140,10 +151,13 @@ class HybridDistillationTrainer:
             f"block={config.alpha_block}, attn={config.alpha_attn}, "
             f"resp={config.alpha_resp}, task={config.alpha_task}"
         )
-        logger.info(
-            f"Block alignment: student {student_depth} -> "
-            f"teacher {self._teacher_block_indices}"
-        )
+        if self._student_has_encoder:
+            logger.info(
+                f"Block alignment: student {student_depth} -> "
+                f"teacher {self._teacher_block_indices}"
+            )
+        else:
+            logger.info("Student is CNN-only — block/attention losses disabled")
 
     def _patch_attention_modules(self, model: nn.Module) -> None:
         """Monkey-patch Attention.forward to expose attention weights.
@@ -261,17 +275,16 @@ class HybridDistillationTrainer:
 
         if not hasattr(self.teacher, "encoder"):
             raise AttributeError("Teacher model has no 'encoder' attribute")
-        if not hasattr(self.student, "encoder"):
-            raise AttributeError("Student model has no 'encoder' attribute")
 
-        # Register encoder block hooks
+        # Register encoder block hooks on teacher (always has ViT)
         for i, block in enumerate(self.teacher.encoder.blocks):
             block.register_forward_hook(make_block_hook(self._teacher_block_outputs))
             block.attn.register_forward_hook(make_attn_hook(self._teacher_attn_outputs))
 
-        for i, block in enumerate(self.student.encoder.blocks):
-            block.register_forward_hook(make_block_hook(self._student_block_outputs))
-            block.attn.register_forward_hook(make_attn_hook(self._student_attn_outputs))
+        if self._student_has_encoder:
+            for i, block in enumerate(self.student.encoder.blocks):
+                block.register_forward_hook(make_block_hook(self._student_block_outputs))
+                block.attn.register_forward_hook(make_attn_hook(self._student_attn_outputs))
 
         # Register skip connection hooks
         if hasattr(self.teacher, "enc_down_dict"):
