@@ -1,0 +1,635 @@
+\documentclass[journal]{IEEEtran}
+\usepackage[english]{babel}
+\usepackage[utf8]{inputenc}
+\usepackage{mathptmx}
+\usepackage{amsmath}
+\usepackage{graphicx}
+\usepackage{epsfig}
+\usepackage[hidelinks]{hyperref}
+\usepackage{etoolbox}
+\usepackage[font={small,sf}, labelfont=bf]{caption}
+\patchcmd{\abstract}{\normalfont}{\normalfont\itshape}{}{}
+
+\title{A catchy Knowledge Distillation title}
+% How about - Knowledge Distillation for Deploying Cardiac MRI Segmentation Models on Resource-Constrained Devices
+
+\author{Mugunth J Chandirasekaran \and Niall Bermingham}
+
+\date{February 2026}
+
+
+\begin{document}
+\maketitle
+
+% The paper must be formatted following the IEEE style: 
+% Double column format
+% Paper Title: 24-point Times New Roman
+% Abstract: 9-point Times New Roman (bolded and italicized)
+% Main Body Text: 10-point Times New Roman
+% Headings: 10-point Times New Roman, bolded
+% Figure Captions/Tables: 8-point Helvetica or Arial
+% References: 8-point Times New Roman
+
+
+\begin{abstract}
+%% have to rewrite
+% Abstract: gives a summary of the paper, including the problem to be address, the limitations of the literature, a brief description of the methodology, and a brief discussion of the results you’ve got
+
+% Cardiovascular diseases account for 20 million deaths annually, necessitating precise and efficient tools for detection and analysis. Foundational models like CineMA excel in segmenting cardiac structures from cardiac magnetic resonance images, but they require highly performant computing environments, which are unsuitable for resource-constrained devices such as a Raspberry Pi. We can address the gap through Knowledge distillation, where the knowledge of the high-performance teacher model is transferred to a lightweight student network. This results in a high-performing student network that brings the state-of-the-art cardiac diagnosis to resource-constrained clinical environments.
+yada yada yada
+\end{abstract}
+
+\section{Introduction}
+%% have to rewrite
+% Introduction: describes the context of the problem under investigation, existing work addressing the problem, the research gap, and how your methodology addresses the same problem. The final paragraph of this section should illustrate the structure of the paper. 
+
+Cardiovascular diseases remain the leading cause of fatalities worldwide, accounting for nearly 20 million deaths annually \cite{health}. The precise identification of the cardiac structure and function, specifically ventricular volumes, myocardial mass, and ejection fraction, is key to efficient diagnosis. Recent breakthroughs in deep learning have led to the rise of modern neural network architectures that provide automated, reproducible, and high-precision analysis of cardiac biomarkers from medical imaging, particularly through cine cardiac magnetic resonance (CMR). One such SOTA (State of the art) model is  CineMA (Cine Cardiac Masked Autoencoder) \cite{CineMa}. As a multi-view convolution-transformer foundation model trained on 15 million images, it reaches a mean Dice of 90.85\% on ACDC and a zero-shot LVEF error of 4.83\%, but it carries 126 million parameters and requires a GPU. That rules it out for most clinical settings outside well-resourced hospitals.
+\\
+Pruning and quantization can shrink models, but both degrade accuracy on precision-sensitive tasks in ways that are hard to predict, and neither was designed with knowledge transfer in mind \cite{VIT, SingleShotPruning}. Knowledge distillation trains a compact student under the supervision of the larger teacher, transferring not just label predictions but also intermediate representations, such as features and attention patterns, that the teacher uses to reason about structure \cite{survey1}. Prior work has shown this can be done aggressively, RAD narrows the teacher-student Dice gap from 0.229 to 0.061 at $21\times{}$ compression \cite{EfficentMedSeg}, and KD-SAM achieves 96\% parameter reduction with under 0.5\% Dice loss \cite{patil2025efficient}. What none of this work does is run on edge hardware. The distilled models stay on workstation GPUs.We intend to close that gap.
+\\ 
+We distill CineMA into lightweight student networks and deploy them on a Raspberry Pi. We experimented with two Conv-UNetR variants, a Small (25\% of teacher capacity) and a Tiny (12.5\%), which are trained with a five-term hierarchical loss supervising skip-connection features, transformer block outputs, attention maps, logit distributions, and segmentation labels. We also experimented with a pure UNet student, which provides a CNN baseline, as CNNs are less computationally intensive than transformers. We evaluate the models across three datasets (ACDC, MnMs, MnMs2) to test accuracy, generalization, benchmark inference time and memory  usage directly on the target hardware.
+\\\par
+
+\section{Related Work}
+% Related work: a summary of the literature review deliverable you’ve already submitted. 
+\subsection{CineMA}
+ CineMA \cite{CineMa} is a multi-view convolution-transformer foundation model trained on 15 million images, it achieves high-tier performance while optimising for efficiency through convolutional layers that reduce memory consumption. CineMA consistently outperforms traditional CNNs, achieving a mean Dice score of 90.85\% (LV: 93.56\%, RV: 91.06\%, MYO: 87.93\%) and a 95th percentile Hausdorff distance of 3.45 mm on the ACDC benchmark. These results translate into superior clinical precision with mean absolute errors (MAE) of 2.26\% for LVEF and 4.08\% for RVEF, outperforming standard UNet baselines. Furthermore, its robust generalizability is evidenced by a zero-shot LVEF MAE of 4.83\% on external datasets and the ability to maintain accuracy with only 50\% of fine-tuning data, making it an ideal foundation for resource-constrained clinical deployment.
+\\\par
+
+\subsection{Pruning \& Quantisation}
+Suppose we want to run the CineMA model on a lower computing device. We must optimise its 126-million parameter architecture \cite{CineMa}. We can use model compression techniques such as pruning and quantisation. Recent research suggests a systematic iterative approach for Vision Transformers (ViTs) that involves deleting unnecessary attention heads and linear layers while converting parameters from 32-bit floating-point to 8-bit fixed-point representations \cite{VIT}. Experimental results on a ViT-B/16 baseline demonstrate that combining these techniques can achieve a significant 80.3\% reduction in model size (from 330 MB to 65 MB) and a 50\% decrease in inference time (from 120 ms to 60 ms)\cite{VIT}. Additionally, a "Single-Shot" strategy has been proposed to integrate pruning and quantisation into a single training process \cite{SingleShotPruning}. When applied to MobileNetV2, this method achieves a 69.4\% smaller model size and accelerates inference hardware by 6 to 8 times, while reducing total training time by 20\% to 25\% \cite{SingleShotPruning}.
+\\\par
+However, these optimisation strategies frequently prove insufficient for high-precision medical tasks due to critical performance trade-offs. Substantial reduction in model size via pruning is inherently achieved at the expense of accuracy, with aggressive compression causing a measurable 2.5\% drop in ViT performance \cite{VIT}. Furthermore, low bit-width quantisation introduces quantisation-induced artefacts and errors that can negatively impact diagnostic fidelity \cite{VIT}. A significant limitation arises when pruning and quantisation are performed independently, as the model cannot learn from or promptly correct errors, leading to a considerable loss in model accuracy \cite{SingleShotPruning}. Without intensive fine-tuning, pruning can also lead to underfitting due to the sudden reduction in channel capacity \cite{SingleShotPruning}. Ultimately, because the effects of these techniques depend heavily on specific architectures and data distributions, they do not yet offer a universal or lossless solution for clinical deployment.
+\\\par
+
+\subsection{Knowledge Distillation}
+Knowledge Distillation (KD) provides a promising alternative through a Teacher-Student architecture \cite{survey1}. In this framework, a compact student network is trained under the guidance of a deep teacher network, such as CineMA, to replicate not only ground-truth labels but also the teacher's softened label distributions and dark knowledge \cite{survey1}. This approach enables the student model to inherit the complex decision boundaries of the foundational model while maintaining computational efficiency suitable for real-time systems. Incorporating intermediate feature maps as additional knowledge enables the student to capture abstract and invariant representations that are typically lost during conventional pruning\cite{survey1}. As a result, model distillation facilitates the development of lightweight, generalised networks that preserve CineMA’s high-precision performance on edge devices, without the stability issues associated with standard compression methods.
+\\\par
+
+Along similar lines, Tang et al. introduced "Understanding and Improving Knowledge Distillation," a comprehensive analysis of the mechanisms underlying Knowledge Distillation (KD) \cite{survey2}. As noted earlier in the survey paper reviewed above \cite{survey1}, this work examines three hierarchical levels of knowledge transfer. Each level outlines distinct benefits to the student model training dynamics. Termed ‘knowledge of the universe’, it benefits from label smoothing (LS), which is a technique to soften one-hot labels by a factor of $\epsilon$. Discussing the connection between KD and LS. ‘Domain Knowledge’, the teacher injects class relationships, leveraging class relationships captured by the teacher’s probability distribution over incorrect classes. As outlined in the paper, they found that a teacher’s predictions on incorrect classes provide helpful hints and can be used as a guide for student models to prevent the same incorrectness. Lastly is ‘Instance-specific knowledge’, teacher rescales gradients based on event difficulty. Specifically, the teacher’s confidence in the ground-truth class determines the magnitude of the gradient updates applied to the student. Training instances for which the teacher predicts correctly with high confidence receive larger gradient weights, effectively magnifying their contribution during optimisation.
+\\\par
+
+Recent advancements in Knowledge Distillation (KD) have introduced specialised paradigms designed to address the unique structural and data-driven challenges of medical image analysis. 
+Such as Structured knowledge distillation for efficient medical image segmentation (MSKD) \cite{MSKD}, proposed by Zhao et al., which addresses the limitations of lightweight networks by simultaneously transferring fine-grained local features and global structural dependencies. It utilises Feature Filtering Distillation (FFD) to guide the student toward critical region-level semantic information while suppressing redundant noise and ambiguous data often found in medical scans \cite{MSKD}. Additionally, its Region Graph Distillation (RGD) module constructs a complete graph of feature patches to capture higher-order spatial contexts and remote dependencies that compact models typically struggle to resolve. This framework has demonstrated significant efficacy, improving the Dice coefficient of student models by up to 18.56\% on multi-organ segmentation datasets and enabling some compact architectures to outperform their high-capacity teachers without adding parameters.
+\\\par
+
+Following a similar approach, Qin et al.\cite{EfficentMedSeg} propose an architecture that has the Region Affinity Distillation (RAD) module as its core module, which encodes and transfers the importance of different semantic regions. RAD works by computing a “region contrast map” from intermediate feature maps, guided by the ground-truth segmentation masks. It measures the contrast between different tissue regions and forces the student network to match the teacher's region contrasts. This architecture resulted in students’ Dice score increasing from 0.516 to 0.684, an improvement of 32.6\%. The performance gap between teacher and student shrinks from 0.229 to 0.061, while the student network remains 21x smaller than the teacher's. 
+\\\par
+
+In contrast to the structurally focused knowledge distillation discussed above, Boundary Privileged Knowledge Distillation (BPKD) \cite{BPKD} introduced by Liu et al., targets the problem of contextual information leakage at object edges. While they seek global structural consistency, BPKD decouples the distillation process into body and edge components, using specialised losses to refine boundaries, a critical requirement for cardiac biomarker precision. By explicitly isolating the boundary region, BPKD achieves a 4.02\% increase in mIoU over previous state-of-the-art methods like Channel-Wise Distillation (CWD) and reduces memory consumption by up to 94.8%.
+\\\par
+
+While MSKD and BPKD optimise how existing features are transferred, Feature Augmented Knowledge Distillation (FAKD) \cite{FAKD}, proposed by Yuan et al., addresses the capacity gap and data scarcity through feature-level augmentation. Small students often struggle to discover the teacher's discriminative feature space. FAKD resolves this by implicitly generating infinite augmented samples along semantic directions in the feature space. This technique is particularly effective for high-precision medical tasks where data is limited, boosting student performance by 19.99\% to 57.57\% across various architectures and significantly improving accuracy for long-tail classes.
+\\\par
+
+Hybrid Data-efficient Knowledge Distillation (HDKD)\cite{HDKD}, introduced by EL-Assiouti et al., provides an architectural bridge specifically for hybrid models like CineMA. While the other methods are largely architecture-agnostic, HDKD utilises a CNN teacher and a hybrid student that shares the teacher’s convolutional stages. This shared hierarchy allows for direct feature distillation without the information loss or computational overhead associated with the alignment modules required by the structured-KD \cite{MSKD, EfficentMedSeg} frameworks or BPKD. HDKD is exceptionally robust in low-data regimes, achieving a 16.4\% absolute gain in accuracy with as few as 200 images.
+\\\par
+
+Murugesan et al. \cite{KDMRI} introduce KD-MRI, a knowledge distillation framework specifically aimed at MRI reconstruction and restoration tasks. Unlike classification tasks, where distillation shifts discrete probability distributions, image reconstruction requires passing continuous spatial feature representations that keep fine anatomical details. Similar to HDKD \cite{HDKD}, the authors propose combining attention-based feature distillation with an imitation loss to address this problem. The attention mechanism identifies important regions in intermediate feature maps, such as tissue boundaries in cardiac MRI or lesion edges in brain images, and weights the distillation loss to prioritise the precise reconstruction of these diagnostic areas.
+\\\par
+
+Patil et al. \cite{patil2025efficient} introduce KD-SAM, a knowledge distillation framework designed to address the computational challenges of the Segment Anything Model (SAM) for medical image segmentation on edge devices. SAM’s Vision Transformer encoder has 632M parameters and requires substantial GPU memory (>24GB), making it unsuitable for mobile or embedded devices. The authors utilise a decoupled distillation strategy, optimising the encoder and decoder components separately. The ViT encoder distils knowledge into a ResNet-50 student encoder (25.6M parameters, a 96\% reduction), while the prompt-based mask decoder is fine-tuned independently. The dual-loss distillation framework combines Mean Squared Error (MSE) loss with perceptual loss. MSE aligns pixel-wise features between the teacher and student encoders, ensuring they are structurally similar. Perceptual loss, calculated using pre-trained VGG features, captures high-level semantic similarity. This is essential for medical segmentation, where maintaining anatomical relationships is more important than pixel-perfect accuracy. This combination addresses the limitation that MSE alone cannot sufficiently convey semantic details in complex segmentation scenarios. On the Kvasir-SEG polyp segmentation dataset, KD-SAM achieves a Dice coefficient of 0.847 (teacher: 0.851), resulting in just a 0.5\% decrease in performance despite the 96\% reduction in parameters.
+\\\par
+
+Riziv et al. \cite{ExplanableKnowledgeDistillation} tackle an important issue in deploying medical AI: the need for interpretability alongside computational efficiency. Their explainable knowledge distillation framework combines Score-CAM (Score-weighted Class Activation Mapping) visualisation with feature-based distillation, enabling compact student models to maintain both diagnostic accuracy and the visual clarity needed for clinical trust. The approach uses high-capacity teacher models, specifically DenseNet-201 (73.2MB, 20M parameters) and Visformer-S (Vision Transformer, 52.3MB), to train a streamlined OFA-595 student model optimised via Once-for-All architecture search. The student model achieves impressive compression: a model size of 1.47MB (a 49.8× reduction) and 352× faster inference (5.1ms compared to 1.8 seconds on mobile processors), all while maintaining 96.8\% accuracy on the LCS25000 histopathology dataset compared to 97.1\% for the teacher. Of special importance for clinical use, the Score-CAM visualisation shows that the student model's attention maps align with the teacher's maps at 91\%, compared to 94\% with radiologist annotations. This slight 3\% decrease in interpretability, paired with substantial computational savings, addresses the common issue that compressed models often lack clarity, an important hurdle for clinical adoption since physicians need to understand AI's decision-making.
+\\\par
+
+\subsection{ConvFusion}
+Unlike Knowledge distillation, ConvFusion \cite{ConvFusion}, authored by Waeijen et al., highlights important strides in the optimisation of Convolutional Neural Network scheduling for energy-efficient inference. The paper introduces a comprehensive mathematical cost model that captures external memory accesses, internal memory footprint, and computational load across CNN execution schedules. This model enables rapid exploration of the vast scheduling space encompassing loop tiling, loop reordering, explicit data transfer scheduling, recomputation, and, critically, layer fusion, a technique that can reduce external memory accesses by over two orders of magnitude compared to non-fused schedules. The authors demonstrate that while layer fusion significantly reduces DRAM traffic, the practical energy benefits may be overestimated if complementary system components, such as multi-level memory hierarchies and register files, are not properly tuned. Through validation on six real-world networks, including ResNet50, VGG-16, and MobileNetv2, Waeijen et al. reveal that the dominant energy bottleneck shifts from external memory to multiply-accumulate operations and register file accesses as fusion techniques are applied, illustrating Amdahl's law in the context of energy optimisation and emphasising the necessity for holistic system-level co-design when deploying CNNs on resource-constrained edge devices like a Raspberry Pi.
+\\\par
+
+\subsection{Deployment on Raspberry Pi}
+Given our goal of deploying the CineMA model on a Raspberry Pi, we have reviewed several studies that demonstrate the feasibility of running similar applications on resource-constrained hardware.
+\\\par
+
+
+For instance, the OVision project, presented by Mehta et al. \cite{OVision}, is a comprehensive Raspberry Pi-powered diagnosis framework for cancer analysis. leveraging the low-cost hardware to build highly accurate cancer diagnostic tools that can be deployed in a decentralised manner worldwide. This study investigates whether recent advances in deep learning and portable computing could be combined to create affordable devices to reliably detect cancer. OVision examines the dataset structure, including patch extraction, tile generation, and tissue content filtering, to develop reliable pipelines that can be utilised on low-compute devices.  Underlying these models are the VGG-16 and EfficientNetV2B0, both trained on ovarian cancer datasets, achieving accuracies of 86\% and 49\%, respectively, with precisions of 0.85 and 0.65. VGG-16 was selected as the final model due to its superior performance. However, while OVision demonstrates that edge deployment is achievable, the underlying computational constraints that govern such deployments are examined more in depth by the ConvFusion \cite{ConvFusion} framework, which reveals the scheduling optimisations necessary for energy-efficient CNN inference on resource-constrained hardware.
+\\\par
+
+
+A more recent paper that leverages the computational power of a Raspberry Pi is Raspberry Pi Powered Deep Learning-based Chest X-ray Analysis for Medical Diagnosis \cite{xrayAnalysis}. This paper outlines the capabilities of the low-power Raspberry Pi 4 in medical imaging prediction and reasoning. Unlike OVision, which relied on a large amount of data, over 250,000 images, and Cinema, which has a vast amount of data from multiple datasets for its multipurpose AI, this paper discusses working with a dataset of only 20,000 images. They achieved strong accuracy, precision, and recall using ResNet (Residual Network) models, specifically ResNet10, ResNet18, and ResNet50. Srinivas et al, outline the limitations of the device, such as the less powerful GPU within the Raspberry Pi, which was powerful enough to achieve 97.98\% performance in classifying COVID cases even without the traditional GPUs found in your everyday computer. This paper examines the influence of single-board computers in detecting medical issues through Image recognition.
+However, while the paper by Srinivas et al,  and OVision demonstrates that edge deployment is achievable, the underlying computational constraints that govern such deployments are examined more in depth by the ConvFusion \cite{ConvFusion} framework, which reveals the scheduling optimisations necessary for energy-efficient CNN inference on resource-constrained hardware.
+\\\par
+Optimising the Performance of Convolutional Neural Networks on Raspberry Pi for Real-Time Object Detection, authored by Jung et al\cite{Pioptimizing}, addresses the critical challenge of deploying deep learning models on resource-constrained embedded devices. The paper presents a profile-guided optimisation approach to improve the runtime performance of the YOLO (You Only Look Once) object detection model on Raspberry Pi 3 hardware. Using Linux kernel profiling tools, including Perf and Valgrind, Jung finds that over 87\% of CPU time is spent in matrix multiplication, while the memory footprint reaches 6.6GB, far exceeding the 1GB of RAM available on the target device. Through three key optimisation strategies. Loop parallelisation using OpenMP, static compilation of weight matrices to eliminate dynamic memory allocation overhead and flattening of 3D convolution layers into sequences of 1D operations. The author achieves an 85\% reduction in total runtime and 53\% decrease in memory footprint. These results demonstrate that methodological improvements can significantly reduce computational overload, though Jung acknowledges the trade-off between model flexibility and performance gains, particularly noting that static weight compilation sacrifices portability by requiring recompilation for different models, a constraint deemed acceptable in embedded deployment scenarios where pre-trained models remain static until server-side updates occur.
+% \section{Methodology}
+% % Methodology: This is the one of the most important sections of your paper. It describes your approach. It should include all the details and should be the most elaborated section of the paper
+
+% %% I wrote it on a whim; it might not make sense at all!!
+
+% We figured that knowledge distillation is the best way to go, as this is the proven technique to capture the nuances of the teacher model and make it small enough to run on a Raspberry Pi. However there are tradeoffs between the runtime and the accuracy. We have to find the right balance between the both during inference practices.
+
+% We first wanted to have an inital setup(Written on commit id-dc3ffa634c42d575497b176b5b6a65f4a11e1e2a) in place so we decided to do an offline distillation of downloading the pretrained CineMA model for the segmentation task and use it as a teacher model. And for the student model, what better could there be than the ConvUnetR, the architcture based on how CineMA's built on, so we took the same architecture but reduced the depth to two variants a tiny and a small one.
+
+% \begin{table}[h]
+% \centering
+% \begin{tabular}{|l|c|c|c|c|}
+% \hline
+% \textbf{Model Size} & \textbf{Embed Dim} & \textbf{Depth} & \textbf{Attention Heads} & \textbf{Scale} \\ \hline
+% Tiny          & 64                 & 2              & 4                        & 0.125          \\ \hline
+% Small         & 128                & 4              & 8                        & 0.25           \\ \hline
+% \end{tabular}
+% \caption{Model Configuration Parameters}
+% \label{tab:model_configs}
+% \end{table}
+
+%  The core idea of knowledge distillation is how well can a student act as or copy a teacher. So we need to change the loss function to capture the divergence of student from the teacher
+
+%  To calculate the loss we added  3 different parameters, one is the ground truth which captures the actual segmentation loss that is the Dice loss + Mean squared error, next is the logit KL-divergence loss which calculates how much the student and the teacher are deviating. next is the MSE of the output of teacher and up-projected student. let's call this setup_v1
+% \begin{figure}
+%     \centering
+%     \includegraphics[width=0.5\linewidth]{eval_v1.png}
+%     \caption{Results of setup_V1}
+%     \label{fig:placeholder}
+% \end{figure}
+
+% Since the performance was not upto the mark, we updated the loss function(commit id - 20560ac3993003ce2f64b7b60cf157ade57d43b6 ) we excluded the background from the DICE score and updated the loss function parameter feature loss by changing it from mean squared error to Cosine similarity as this will calculate the similatity irrespective of the scalar of the 2 vectors. let's call this setup_v2
+
+% We made a blunder of including the backgroud when calculating the Dice Loss as the background consists of more than ~90\% of the image, we're gonna exclude it from the Dice score and we figured changing the metric from Mean squared error to cosine similarity would compare the vectors instead of the scalars, we changed that as well, we can call this setup_v2
+% \begin{figure}
+%     \centering
+%     \includegraphics[width=0.5\linewidth]{eval_v2.png}
+%     \caption{Results of steup v2}
+%     \label{fig:placeholder}
+% \end{figure}
+
+% Since the previous setups just consisted of minimal distillation techniques, which dosen't capture the reasoning abilities of the teacher model for eg.like Region affinity distillation or attention loss distillation etc, we have pivoted to include multiple features in the loss function as well (Written on commit id - 6f3dc6f5b3954f0addf129bfa393bf568852b667).
+
+% The change we made to the ...
+
+
+\section{Methodology}
+
+We frame the deployment of CineMA on resource-constrained hardware as an
+\emph{offline knowledge distillation} problem. A large, fine-tuned teacher
+network $\mathcal{T}$ is held fixed while a compact student network
+$\mathcal{S}$ is trained to reproduce both the teacher's predictions and its
+intermediate representations, in addition to the ground-truth segmentation.
+The objective is a student that retains the teacher's diagnostic accuracy
+while reducing the parameter count, model footprint, and inference latency to
+a level suitable for a single-board computer such as a Raspberry Pi. All
+training is performed on a workstation GPU; only the distilled student is
+intended for edge inference.
+
+\subsection{Teacher and Student Architectures}
+The teacher is CineMA's \texttt{ConvUNetR} \cite{CineMa}, a multi-view
+convolution-transformer that couples a convolutional encoder/decoder with a
+Vision Transformer (ViT) bottleneck. We load the publicly released
+checkpoints fine-tuned for short-axis (SAX) cardiac segmentation, freeze all
+parameters ($\texttt{requires\_grad}=\text{False}$), and place the model in
+evaluation mode so that batch-normalisation statistics and dropout are fixed
+throughout distillation.
+
+Inspired by \cite{HDKD}, the student reuses the \texttt{ConvUNetR} architecture but inherits the teacher's spatial configuration, patch sizes, scale factors, image sizes,
+and input/output channel counts, so that the two models operate on an
+identical token grid and output resolution. Capacity is reduced along two
+axes: the convolutional channel widths are multiplied by a scale factor, and
+the ViT encoder is made both narrower (smaller embedding dimension, fewer
+heads) and shallower (fewer transformer blocks). We define two presets,
+summarised in Table~\ref{tab:model_configs}.
+
+\begin{table}[h]
+\centering
+\caption{Student model configuration presets. The teacher's spatial
+parameters are shared; only encoder width, depth, head count, and the
+convolutional channel scale are reduced.}
+\label{tab:model_configs}
+\begin{tabular}{|l|c|c|c|c|}
+\hline
+\textbf{Preset} & \textbf{Embed Dim} & \textbf{Depth} & \textbf{Heads} & \textbf{Channel Scale} \\ \hline
+Tiny  & 64  & 2 & 4 & 0.125 \\ \hline
+Small & 128 & 4 & 8 & 0.25  \\ \hline
+\end{tabular}
+\end{table}
+
+Because the student and teacher differ in width, depth, and head count, every
+distillation term that compares their internal features requires an explicit
+alignment. Channel and embedding mismatches are bridged by learned
+$1\times1$ convolutional projectors that map the student's feature dimension
+onto the teacher's; each projector is initialised with the Dirac (identity)
+kernel so that distillation begins from an approximately norm-preserving
+mapping and is then refined jointly with the student. Depth mismatch in the
+transformer encoder is resolved by a fixed index map that assigns student
+block $i\in\{0,\dots,D_\mathcal{S}-1\}$ to teacher block
+$\lfloor i\,D_\mathcal{T}/D_\mathcal{S}\rfloor$, distributing the student's
+supervision evenly across the teacher's depth.
+
+\subsection{Setup V1: Baseline Distillation Loss}
+
+The initial loss function combines three terms:
+
+\begin{equation}
+\mathcal{L}_{V1} = \alpha_{\text{task}}\,\mathcal{L}_{\text{task}}
+    + \alpha_{\text{feat}}\,\mathcal{L}_{\text{feat}}
+    + \alpha_{\text{resp}}\,\mathcal{L}_{\text{resp}}
+\label{eq:v1}
+\end{equation}
+
+\noindent\textbf{Task loss.} $\mathcal{L}_{\text{task}}$ is the sum of 
+Dice loss and cross-entropy loss computed against ground-truth segmentation 
+masks, providing the primary supervised signal.
+
+\noindent\textbf{Feature distillation loss.} $\mathcal{L}_{\text{feat}}$ 
+aligns the final ViT token outputs of the student and teacher via mean 
+squared error (MSE). Because the student embedding dimension (384) differs 
+from the teacher's (768), a $1{\times}1$ Conv3d projector linearly 
+up-projects the student features into the teacher's representation space 
+before computing the loss. This mirrors the encoder-alignment strategy used 
+in KD-SAM~\cite{patil2025efficient}.
+
+\noindent\textbf{Response distillation loss.} $\mathcal{L}_{\text{resp}}$ 
+applies KL divergence between temperature-softened logit distributions of 
+teacher and student:
+
+\begin{equation}
+\mathcal{L}_{\text{resp}} = T^{2}\,
+    D_{\mathrm{KL}}\!\left(
+        \sigma\!\left(\frac{z_s}{T}\right) \;\Big\|\;
+        \sigma\!\left(\frac{z_t}{T}\right)
+    \right)
+\end{equation}
+
+\noindent where $z_s$ and $z_t$ are student and teacher logits respectively, 
+$\sigma(\cdot)$ denotes the softmax function, and $T=4$ is the temperature 
+that softens the distribution to expose inter-class relationships, following 
+Tang et al.~\cite{survey2}.
+
+Evaluation results for Setup V1 are shown in Fig.~\ref{fig:eval_v1}. While 
+the student achieves near-teacher background F1 (delta $-$0.012), foreground 
+class performance degrades substantially: LV delta $-$0.563, MYO delta 
+$-$0.268, and RV delta $-$0.125. We can see there are 2 failure epicenters. First, the 
+Dice loss was computed over all four classes including background, which 
+constitutes approximately 90\% of voxels; the dominant background gradient 
+suppresses the learning on the clinically relevant foreground classes. Second, 
+MSE on projected features penalises the magnitude differences between student and 
+teacher representations, but the scale of embeddings is not meaningful for 
+transfer, it's just the directional alignment of the feature vectors that matters.
+
+\begin{figure}[h]
+    \centering
+    \includegraphics[width=0.9\linewidth]{eval_v1.png}
+    \caption{Setup V1 evaluation results. Macro F1 student: 0.689, 
+    teacher: 0.931.}
+    \label{fig:eval_v1}
+\end{figure}
+\subsection{Setup V2: Background Exclusion and Cosine Feature Alignment}
+
+Setup V2 addresses both failure epicenters mentioned above. The loss structure 
+remains as in Eq.~\ref{eq:v1}, with two targeted modifications.
+
+\noindent\textbf{Background exclusion from Dice loss.} The Dice score is 
+restricted to foreground classes:
+
+\begin{equation}
+\mathcal{L}_{\text{Dice}} = 1 - \frac{1}{C-1}\sum_{c=1}^{C-1}
+    \frac{2\sum_i p_{ic}\,y_{ic} + \epsilon}
+         {\sum_i (p_{ic} + y_{ic}) + \epsilon}
+\end{equation}
+
+\noindent where $C=4$ and class index $0$ (background) is excluded. This 
+forces the task loss gradient to reflect performance on LV, MYO, and RV 
+equally, removing the inflating effect of the trivially easy background class.
+
+\noindent\textbf{Cosine feature alignment.} The MSE feature loss is replaced 
+with cosine dissimilarity:
+
+\begin{equation}
+\mathcal{L}_{\text{feat}} = 1 - 
+    \frac{1}{N}\sum_{i=1}^{N}
+    \frac{\hat{f}^s_i \cdot f^t_i}{\|\hat{f}^s_i\|\,\|f^t_i\|}
+\end{equation}
+
+\noindent where $\hat{f}^s_i$ is the projected student feature token and 
+$f^t_i$ is the corresponding teacher token. Cosine similarity measures 
+representational alignment irrespective of embedding magnitude, which is the 
+correct objective when projecting across embedding spaces of different scale.
+
+Fig.~\ref{fig:eval_v2} shows the Setup V2 results. Macro F1 improves to 
+0.722 (from 0.689), and AUROC values are now in a meaningful range 
+(student macro 0.939 versus teacher 0.999), confirming the student is 
+learning correct class boundaries. However, the MYO F1 gap widens to 
+$-$0.409 relative to V1's $-$0.268, indicating that surface-level output 
+alignment and a single-scale feature distillation term are insufficient for 
+the thin, geometrically complex myocardium. This motivates a richer 
+intermediate supervision strategy.
+
+\begin{figure}[h]
+    \centering
+    \includegraphics[width=0.9\linewidth]{eval_v2.png}
+    \caption{Setup V2 evaluation results. Macro F1 student: 0.722, 
+    teacher: 0.980.}
+    \label{fig:eval_v2}
+\end{figure}
+
+\subsection{Setup V3: Multi-Scale Distillation Objective}
+The persistent MYO gap after V2 indicates the student is not capturing the 
+teacher's intermediate spatial reasoning. Rather, only its final token outputs and 
+logit distributions. To address this, Setup V3 expands the loss to five 
+terms spanning all levels of the teacher's representational hierarchy:
+%
+\begin{equation}
+\label{eq:total}
+\mathcal{L} =
+\alpha_{\text{task}}\,\mathcal{L}_{\text{task}}
++ \alpha_{\text{resp}}\,\mathcal{L}_{\text{resp}}
++ \alpha_{\text{block}}\,\mathcal{L}_{\text{block}}
++ \alpha_{\text{attn}}\,\mathcal{L}_{\text{attn}}
++ \alpha_{\text{skip}}\,\mathcal{L}_{\text{skip}}.
+\end{equation}
+
+\textbf{Task loss.} Supervision against the ground-truth labels combines a
+multi-class Dice loss with voxel-wise cross-entropy,
+$\mathcal{L}_{\text{task}}=\mathcal{L}_{\text{Dice}}+\mathcal{L}_{\text{CE}}$.
+Writing $p_{c}$ for the soft-max probability of class $c$ and $g_{c}$ for the
+one-hot ground truth over the $C$ classes, and \emph{excluding} the
+background class $c=0$,
+%
+\begin{equation}
+\label{eq:dice}
+\mathcal{L}_{\text{Dice}}
+= 1 - \frac{1}{C-1}\sum_{c=1}^{C-1}
+\frac{2\sum_{v} p_{c,v}\,g_{c,v} + \epsilon}
+{\sum_{v} p_{c,v} + \sum_{v} g_{c,v} + \epsilon},
+\end{equation}
+%
+where $v$ indexes voxels and $\epsilon=10^{-6}$ is a smoothing constant.
+Excluding the background is essential here: it occupies more than $90\%$ of
+each cardiac volume and would otherwise dominate the score.
+
+\textbf{Response (logit) distillation.} Following Hinton-style distillation,
+the student matches the teacher's temperature-softened output distribution
+through the Kullback--Leibler divergence,
+%
+\begin{equation}
+\label{eq:resp}
+\mathcal{L}_{\text{resp}} = T^{2}\,
+\mathrm{KL}\!\left(
+\sigma\!\left(\tfrac{z_{\mathcal{T}}}{T}\right)\,\Big\|\,
+\sigma\!\left(\tfrac{z_{\mathcal{S}}}{T}\right)\right),
+\end{equation}
+%
+where $z_{\mathcal{T}},z_{\mathcal{S}}$ are the teacher and student logits,
+$\sigma$ is the soft-max, and $T$ is the temperature. The $T^{2}$ factor
+restores the gradient magnitude scaling introduced by the softening.
+
+\textbf{Feature-level distillation.} Three further terms transfer the
+teacher's internal representations. Let $\cos(\cdot,\cdot)$ denote cosine
+similarity and $\phi,\psi$ the learned $1\times1$ projectors. Inspired by ~\cite{KDMRI}, for each transformer
+block $l$, the student block embeddings are projected to the teacher width and
+matched in direction:
+%
+\begin{equation}
+\label{eq:block}
+\mathcal{L}_{\text{block}} =
+\frac{1}{L}\sum_{l=1}^{L}
+\Big[\,1 - \cos\!\big(\phi_{\text{blk}}(f^{\,l}_{\mathcal{S}}),\,
+f^{\,l}_{\mathcal{T}}\big)\Big].
+\end{equation}
+%
+Motivated by the attention-weighted 
+distillation approach in ~\cite{KDMRI} and the boundary-sensitive 
+objectives of ~\cite{BPKD}, The attention term aligns the per-head softmax attention maps; the student's
+$H_{\mathcal{S}}$ heads are projected onto the teacher's $H_{\mathcal{T}}$
+heads by a $1\times1$ convolution over the head axis before comparison:
+%
+\begin{equation}
+\label{eq:attn}
+\mathcal{L}_{\text{attn}} =
+\frac{1}{L}\sum_{l=1}^{L}
+\Big[\,1 - \cos\!\big(\psi(A^{\,l}_{\mathcal{S}}),\,
+A^{\,l}_{\mathcal{T}}\big)\Big].
+\end{equation}
+%
+Finally, inspired from the shared-hierarchy distillation strategy of HDKD~\cite{HDKD}, The skip-connection term distils the low-level convolutional edge
+features at each encoder stage $s$, projecting student channels to the teacher
+channel count and comparing along the channel dimension:
+%
+\begin{equation}
+\label{eq:skip}
+\mathcal{L}_{\text{skip}} =
+\frac{1}{|S|}\sum_{s\in S}
+\Big[\,1 - \cos\!\big(\phi^{\,s}_{\text{skip}}(f^{\,s}_{\mathcal{S}}),\,
+f^{\,s}_{\mathcal{T}}\big)\Big].
+\end{equation}
+%
+Cosine similarity is used for all feature terms so that the student is
+encouraged to reproduce the \emph{direction} of the teacher's representations,
+which is invariant to the per-channel scale differences that arise between
+networks of different width. Unless otherwise stated we use the default
+weights $\alpha_{\text{task}}=\alpha_{\text{resp}}=\alpha_{\text{block}}=1.0$,
+$\alpha_{\text{attn}}=\alpha_{\text{skip}}=0.5$, and temperature $T=4$.
+
+\subsection{Feature Extraction}
+The CineMA package is consumed as an unmodified dependency, so all teacher and
+student features are captured non-invasively with PyTorch forward hooks
+registered on the transformer blocks and the encoder skip-connection
+convolutions. Because the library's attention module does not expose its
+attention matrix, we wrap each attention layer's forward pass to recompute and
+cache the $Q\!\cdot\!K^{\top}$ soft-max map for the attention term in
+Eq.~\ref{eq:attn}. This recomputation applies during \emph{training only} and
+is not part of the exported student, so it does not affect inference cost. At
+each step the captured teacher features are detached (the teacher runs under
+\texttt{torch.no\_grad}) and the depth-alignment map selects the matching
+teacher block for every student block before the loss terms are evaluated.
+
+\subsection{Datasets and Pre-processing}
+We distil on publicly available cine-CMR segmentation benchmarks ACDC,
+M\&Ms, and M\&Ms2 using the four-class SAX labelling shared by CineMA:
+background, left-ventricular cavity (LV), myocardium (MYO), and
+right-ventricular cavity (RV). Each patient contributes an end-diastolic (ED)
+and an end-systolic (ES) frame. Volumes are loaded with SimpleITK, intensity
+is normalised to $[0,1]$, and each volume is padded or cropped to the
+teacher's patch size so that student and teacher receive identical inputs.
+
+For ACDC, where no fixed validation split is published, we draw a
+pathology-stratified split from a fixed RNG seed: a $15\%$ held-out test set
+is removed first and never used for model selection, then $10\%$ of the
+remaining patients form the validation set and the rest are used for training.
+For M\&Ms and M\&Ms2 we use the dataset-provided train/validation splits.
+Validation and test loaders use a batch size of one and preserve the ED-then-ES
+ordering required by the ejection-fraction metric
+(Section~\ref{subsec:metrics}); the training loader shuffles and drops the last
+partial batch.
+
+\subsection{Training Configuration}
+The student and the distillation projectors are optimised jointly with AdamW
+(weight decay $0.01$) at a peak learning rate of $10^{-3}$, annealed by a
+cosine schedule to $10^{-6}$ over the full run (default $50$ epochs, batch
+size $4$). The teacher is evaluated under \texttt{torch.no\_grad} at every
+step. All runs are made reproducible by seeding Python, NumPy, and PyTorch
+from a single configurable seed and enabling deterministic cuDNN; the resolved
+run configuration is serialised to \texttt{run\_config.json} and per-epoch
+losses and validation Dice are streamed to \texttt{training\_log.csv}. The
+best checkpoint is selected on validation Dice. Training is carried out on a
+single workstation GPU (with automatic CPU fallback).
+
+\subsection{Baseline and Ablations}
+\label{subsec:ablation}
+To isolate the contribution of distillation we support a baseline mode that
+disables all four distillation terms ($\alpha_{\text{resp}}=
+\alpha_{\text{block}}=\alpha_{\text{attn}}=\alpha_{\text{skip}}=0$) and trains
+the identical student architecture from labels only. Comparing this
+task-only baseline against the full objective in Eq.~\ref{eq:total} measures
+the accuracy attributable to the teacher. We additionally perform a
+leave-one-term-out study, removing each distillation term in turn, to quantify
+the marginal value of response, block, attention, and skip distillation.
+
+
+
+
+
+
+\section{Performance Evaluation}
+% Performance Evaluation: the 2nd most important section in the paper. It should include all the details needed for reproducibility of your results. It should also include all the results that illustrate how your approach can perform better than existing techniques. You should also be able to discuss why the system/models performed in such a manner. 
+
+This section reports the accuracy, the effect of distillation, and the
+computational efficiency of the distilled students relative to the CineMA
+teacher. The evaluation is designed for reproducibility: every number is
+produced by the project's \texttt{evaluate} and \texttt{timing} modules from a
+seeded run and exported to CSV/JSON.
+
+\subsection{Experimental Setup}
+Distillation and all accuracy evaluation are performed on the training
+workstation (GPU; \textbf{TODO: CPU/GPU model, RAM}). To assess edge
+feasibility, the trained student is additionally benchmarked for inference on
+a Raspberry Pi (\textbf{TODO: Pi model, RAM, OS}), the target deployment
+device. Accuracy metrics are computed once on the held-out test set; latency
+and memory are measured separately on each platform using the same input
+resolution so that the workstation and the Pi are directly comparable.
+
+\subsection{Evaluation Metrics}
+\label{subsec:metrics}
+Segmentation quality is reported per class and as a macro average over the
+three foreground structures (LV, MYO, RV), background excluded. We use two
+complementary measures. The \emph{Dice similarity coefficient} captures
+regional overlap, while the \emph{$95$th-percentile Hausdorff distance}
+(HD95), reported in voxels, captures boundary agreement and is sensitive to
+the contour errors most relevant to cardiac biomarkers. As a clinical
+end-point we also report the \emph{ejection-fraction mean absolute error}
+(EF MAE). Using the LV cavity volume at ED and ES,
+%
+\begin{equation}
+\label{eq:ef}
+\mathrm{EF} = \frac{V_{\text{ED}} - V_{\text{ES}}}{V_{\text{ED}}}\times 100\%,
+\qquad
+\text{EF MAE} = \frac{1}{N}\sum_{i=1}^{N}
+\big|\mathrm{EF}^{\text{pred}}_{i} - \mathrm{EF}^{\text{gt}}_{i}\big|,
+\end{equation}
+%
+where LV volume is taken as the LV voxel count and ED/ES frames are paired per
+patient. Dice and HD95 are computed with the standard MONAI implementations.
+
+Efficiency is characterised by the parameter count, the on-disk model size,
+the per-sample inference latency (mean, median, and $95$th percentile over the
+test set after a warm-up phase, in milliseconds), and the peak resident
+memory. We summarise the size and speed gains by the compression ratio
+$|\mathcal{T}|/|\mathcal{S}|$ and the mean latency speed-up.
+
+\subsection{Segmentation Accuracy}
+Table~\ref{tab:accuracy} compares the teacher with the tiny and small students
+on the held-out test set. A successful distillation should keep the student's
+Dice close to the teacher's while remaining within clinically acceptable HD95
+and EF error.
+
+\begin{table}[h]
+\centering
+\caption{Segmentation accuracy on the held-out test set: per-class and macro
+Dice ($\uparrow$), macro HD95 in voxels ($\downarrow$), and EF MAE in
+percentage points ($\downarrow$). Higher Dice and lower HD95/EF MAE are
+better.}
+\label{tab:accuracy}
+\begin{tabular}{|l|c|c|c|}
+\hline
+\textbf{Metric} & \textbf{Teacher} & \textbf{Student (Tiny)} & \textbf{Student (Small)} \\ \hline
+Dice LV       & -- & -- & -- \\ \hline
+Dice MYO      & -- & -- & -- \\ \hline
+Dice RV       & -- & -- & -- \\ \hline
+Dice (macro)  & -- & -- & -- \\ \hline
+HD95 (macro)  & -- & -- & -- \\ \hline
+EF MAE (\%)   & -- & -- & -- \\ \hline
+\end{tabular}
+\end{table}
+
+% TODO: populate Table 3 from output/results/eval_summary.csv (teacher vs
+% student columns). Then discuss: which structures retain teacher-level Dice,
+% where the largest gap is (typically RV / thin myocardium), and whether the
+% small preset recovers accuracy the tiny preset loses.
+
+\subsection{Effect of Knowledge Distillation}
+To verify that the gains stem from distillation rather than architecture
+alone, Table~\ref{tab:ablation} compares the task-only baseline of
+Section~\ref{subsec:ablation} with the full objective, and reports the
+leave-one-term-out study.
+
+\begin{table}[h]
+\centering
+\caption{Ablation on the tiny student (macro Dice, held-out test set). The
+baseline trains the identical architecture from labels only; each remaining
+row removes a single distillation term from the full objective.}
+\label{tab:ablation}
+\begin{tabular}{|l|c|c|}
+\hline
+\textbf{Configuration} & \textbf{Macro Dice} & \textbf{$\Delta$ vs full} \\ \hline
+Baseline (no distillation)      & -- & -- \\ \hline
+Full objective (Eq.~\ref{eq:total}) & -- & 0.000 \\ \hline
+\quad w/o response  & -- & -- \\ \hline
+\quad w/o block     & -- & -- \\ \hline
+\quad w/o attention & -- & -- \\ \hline
+\quad w/o skip      & -- & -- \\ \hline
+\end{tabular}
+\end{table}
+
+% TODO: run with --no-distill for the baseline row, and zero one alpha at a
+% time for the leave-one-out rows. Discuss which terms contribute most; a
+% positive Delta-vs-full means that term was helping.
+
+\subsection{Computational Efficiency}
+Table~\ref{tab:efficiency} reports the size and speed of each model on the
+workstation and on the Raspberry Pi. This is the central deployment result:
+it quantifies whether the distilled student brings CineMA within the
+Raspberry Pi's compute and memory budget.
+
+\begin{table}[h]
+\centering
+\caption{Model footprint and inference efficiency. Latency is per-sample mean
+(P95 in parentheses); ``--'' to be filled from
+\texttt{timing\_summary.csv}.}
+\label{tab:efficiency}
+\begin{tabular}{|l|c|c|c|}
+\hline
+\textbf{Measure} & \textbf{Teacher} & \textbf{Tiny} & \textbf{Small} \\ \hline
+Parameters (M)            & -- & -- & -- \\ \hline
+Model size (MB)           & -- & -- & -- \\ \hline
+Compression ratio         & 1.0$\times$ & -- & -- \\ \hline
+Latency, workstation (ms) & -- & -- & -- \\ \hline
+Latency, Raspberry Pi (ms)& -- & -- & -- \\ \hline
+Peak memory, Pi (MB)      & -- & -- & -- \\ \hline
+Mean speed-up vs teacher  & 1.0$\times$ & -- & -- \\ \hline
+\end{tabular}
+\end{table}
+
+% TODO: parameters and compression ratio are logged by the trainer at
+% start-up; latency/P95 come from src/timing.py run on each platform; model
+% size is the serialised checkpoint size. Discuss the accuracy/latency
+% trade-off and whether the teacher is infeasible on the Pi (OOM or
+% prohibitive latency) while the student is not.
+
+\subsection{Reproducibility}
+Each reported run is fully specified by its serialised \texttt{run\_config.json}
+(architecture preset, dataset, loss weights, seed) and its
+\texttt{training\_log.csv}; accuracy and timing summaries are written to
+\texttt{results/eval\_summary.\{csv,xlsx,json\}} and
+\texttt{results/timing\_summary.\{csv,xlsx\}}. With a fixed seed the
+pathology-stratified data split, weight initialisation, and training trajectory
+are deterministic, so the tables above can be regenerated end to end from the
+released code.
+
+\section{Conclusion}
+% Conclusion: Remind the redear of the approach proposed to address the problem and how it performed against state-of-the-art. If there are any limitations to your approach, it would be a good idea to include them here and to specify future work or future research direction that can be carried out to further improve the performance of the proposed approach.
+
+Rewrite
+
+\bibliographystyle{acm}
+% References: include all the papers cited in text. Only include references that were cited within your paper.  Aim for 15 references 
+\bibliography{thesis}
+% Generative AI Disclosure: The paper must explicitly disclose whether Generative AI tools were utilized and specify their exact purpose. Additionally, students must clearly identify any sections, text, or components of the final work produced with the assistance of Gen AI
+\end{document}

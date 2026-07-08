@@ -21,13 +21,28 @@ logger = get_logger(__name__)
 class HybridDistillationTrainer:
     """Knowledge distillation trainer orchestrating teacher-student training.
 
-    Expects pre-built frozen ``teacher`` and trainable ``student`` models
-    (typically :class:`cinema.ConvUNetR` instances) and a typed
-    :class:`~src.args.RunConfig`.
+    Up to five loss terms are available — skip-connection feature
+    distillation, per-block transformer distillation, attention map
+    distillation, response (logit) distillation, and task loss — each gated
+    independently by its ``config.alpha_*`` weight, plus ``config.no_distill``
+    for a task-loss-only baseline.
 
-    Hooks are registered on both models to capture multi-scale features
-    (skip connections, transformer blocks, and attention maps) for
-    comprehensive distillation.
+    Hooks are registered on both models to capture multi-scale features, but
+    only for the categories whose alpha is nonzero (see ``self._distill_skip``
+    /``_distill_block``/``_distill_attn``), so a zero weight fully skips the
+    associated hook and compute cost rather than just zeroing its loss term.
+
+    .. note::
+        Per-block distillation (``alpha_block``) is cheap: it reads outputs
+        already computed by the normal forward pass. Attention distillation
+        (``alpha_attn``) is not: :meth:`_patch_attention_modules` re-computes
+        the full Q·K attention matrix inside each Attention forward pass so
+        that attention weights are accessible to the hook, roughly doubling
+        the encoder's FLOPs on *both* models during training. Against a large
+        ViT teacher (24-32 layers) on 3D SAX volumes this is the dominant
+        training cost, so ``alpha_attn`` defaults to 0.0 in
+        :mod:`src.args`. The patch is not applied at inference time, so it
+        never affects the exported student.
     """
 
     def __init__(
@@ -62,7 +77,6 @@ class HybridDistillationTrainer:
         self.teacher = teacher.to(self.device)
         self.student = student.to(self.device)
 
-        # Freeze teacher
         for param in self.teacher.parameters():
             param.requires_grad_(False)
         self.teacher.eval()
@@ -75,25 +89,29 @@ class HybridDistillationTrainer:
         self._teacher_attn_outputs: list[Tensor] = []
         self._student_attn_outputs: list[Tensor] = []
 
-        self._patch_attention_modules(self.teacher)
-        self._patch_attention_modules(self.student)
+        # Each hook category is gated on its own alpha so a zero weight fully
+        # skips the associated cost — in particular attn distillation, whose
+        # monkey-patch recomputes full Q.K attention on every step for both
+        # models and roughly doubles encoder cost.
+        self._distill_skip = not config.no_distill and config.alpha_skip > 0
+        self._distill_block = not config.no_distill and config.alpha_block > 0
+        self._distill_attn = not config.no_distill and config.alpha_attn > 0
 
+        if self._distill_attn:
+            self._patch_attention_modules(self.teacher)
+            self._patch_attention_modules(self.student)
         self._register_hooks()
 
-        # Infer dimensions from model architectures
         teacher_embed_dim = int(self.teacher.encoder.cls_token.shape[-1])
         student_embed_dim = int(self.student.encoder.cls_token.shape[-1])
         teacher_n_heads = int(self.teacher.encoder.blocks[0].attn.n_heads)
         student_n_heads = int(self.student.encoder.blocks[0].attn.n_heads)
 
-        # Skip feature channel dimensions
         teacher_skip_dims = self._get_skip_dims(self.teacher)
         student_skip_dims = self._get_skip_dims(self.student)
 
-        # Determine spatial dimensions from primary view
         n_dims = 3 if self.primary_view == "sax" else 2
 
-        # Depth alignment for blocks and attention
         teacher_depth = len(self.teacher.encoder.blocks)
         student_depth = len(self.student.encoder.blocks)
         self._teacher_block_indices = [
@@ -101,11 +119,14 @@ class HybridDistillationTrainer:
         ]
         self._student_block_indices = list(range(student_depth))
 
+        num_classes = int(self.student.out_chans) if hasattr(self.student, "out_chans") else 4
+
+        # In no_distill mode all distillation alphas are zeroed so only task loss fires.
         self.kd_loss = KDLoss(
-            alpha_skip=config.alpha_skip,
-            alpha_block=config.alpha_block,
-            alpha_attn=config.alpha_attn,
-            alpha_resp=config.alpha_resp,
+            alpha_skip=0.0 if config.no_distill else config.alpha_skip,
+            alpha_block=0.0 if config.no_distill else config.alpha_block,
+            alpha_attn=0.0 if config.no_distill else config.alpha_attn,
+            alpha_resp=0.0 if config.no_distill else config.alpha_resp,
             alpha_task=config.alpha_task,
             temperature=config.temperature,
             skip_dims_student=student_skip_dims,
@@ -115,6 +136,7 @@ class HybridDistillationTrainer:
             attn_heads_student=student_n_heads,
             attn_heads_teacher=teacher_n_heads,
             n_dims=n_dims,
+            num_classes=num_classes,
         )
         self.kd_loss.to(self.device)
 
@@ -129,31 +151,25 @@ class HybridDistillationTrainer:
 
         self.epoch = 0
         self.best_val_dice = 0.0
+        self.metric_history: list[dict[str, float]] = []
 
         student_params = sum(p.numel() for p in self.student.parameters())
         teacher_params = sum(p.numel() for p in self.teacher.parameters())
-        logger.info(f"Student model: {student_params:,} parameters")
-        logger.info(f"Teacher model: {teacher_params:,} parameters")
-        logger.info(f"Compression ratio: {teacher_params / student_params:.2f}x")
-        logger.info(
-            f"KD loss: skip={config.alpha_skip}, "
-            f"block={config.alpha_block}, attn={config.alpha_attn}, "
-            f"resp={config.alpha_resp}, task={config.alpha_task}"
-        )
-        logger.info(
-            f"Block alignment: student {student_depth} -> "
-            f"teacher {self._teacher_block_indices}"
-        )
+        logger.info(f"Student: {student_params:,} params | Teacher: {teacher_params:,} params")
+        logger.info(f"Compression ratio: {teacher_params / student_params:.2f}×")
+        mode = "baseline (task-loss only)" if config.no_distill else "full KD"
+        logger.info(f"Training mode: {mode}")
 
     def _patch_attention_modules(self, model: nn.Module) -> None:
-        """Monkey-patch Attention.forward to expose attention weights.
+        """Monkey-patch each Attention.forward to store raw attention weights.
 
-        The cinema package is installed system-wide, so we can't modify
-        its source. Instead we replace each Attention module's ``forward``
-        instance attribute with a wrapper that computes and stores the raw
-        attention matrix.  The wrapper accepts ``self`` explicitly because
-        it is assigned as an instance attribute (Python does *not* bind it
-        automatically in that case).
+        The cinema package is installed from source, so rather than modifying
+        it we replace each Attention module's ``forward`` instance attribute
+        with a wrapper that recomputes and stores the Q·K softmax matrix.
+
+        Cost: the wrapper performs an extra Q·K matrix multiply per block,
+        roughly doubling encoder cost during training.  The patch is *not*
+        applied at inference time (only called from __init__ during training).
 
         Args:
             model: ConvUNetR model whose encoder.blocks will be patched.
@@ -163,7 +179,6 @@ class HybridDistillationTrainer:
 
         for block in model.encoder.blocks:
             attn = block.attn
-            # Save the original bound method so we can delegate to it.
             _orig_forward = attn.forward
 
             def _make_wrapped_forward(
@@ -174,11 +189,8 @@ class HybridDistillationTrainer:
                     q: Tensor,
                     k: Tensor | None = None,
                 ) -> Tensor:
-                    # ``orig`` is the original *bound* method, so we do
-                    # not need to pass ``self`` explicitly.
                     out = orig(q, k)
 
-                    # Reconstruct attention matrix manually
                     if k is None:
                         k = q
                     batch, n_q, _ch = q.shape
@@ -201,20 +213,16 @@ class HybridDistillationTrainer:
                     k_proj = instance.k_norm(k_proj)
 
                     attn_mat = (q_proj * scale) @ k_proj.transpose(-2, -1)
-                    attn_mat = attn_mat.softmax(dim=-1)
-                    instance.attention_weights = attn_mat
+                    instance.attention_weights = attn_mat.softmax(dim=-1)
 
                     return out
 
                 return wrapped
 
-            # Assign as a plain function.  Because it lives on the
-            # *instance*, PyTorch's ``Module.__call__`` will invoke it
-            # directly as ``forward(q, k)`` (no implicit ``self``).
             attn.forward = _make_wrapped_forward(_orig_forward, attn)
 
     def _get_skip_dims(self, model: nn.Module) -> list[int]:
-        """Extract channel dimensions for each skip connection conv block.
+        """Extract channel dimensions for each skip-connection conv block.
 
         Args:
             model: ConvUNetR model.
@@ -226,11 +234,9 @@ class HybridDistillationTrainer:
         if hasattr(model, "enc_down_dict"):
             down_module = model.enc_down_dict[self.primary_view]
             for block in down_module.conv_blocks:
-                # Last conv layer in the block determines output channels
                 if hasattr(block, "conv") and len(block.conv) > 0:
                     last_conv = block.conv[-1]
                     if hasattr(last_conv, "conv1"):
-                        # MaskedConvBlock: conv1.out_channels == in_chans
                         skip_dims.append(last_conv.conv1.out_channels)
         return skip_dims
 
@@ -240,23 +246,17 @@ class HybridDistillationTrainer:
         def make_skip_hook(registry: list[Tensor]) -> Any:
             def hook(module: nn.Module, input: tuple[Any, ...], output: Tensor) -> None:
                 registry.append(output)
-
             return hook
 
         def make_block_hook(registry: list[Tensor]) -> Any:
             def hook(module: nn.Module, input: tuple[Any, ...], output: Tensor) -> None:
                 registry.append(output)
-
             return hook
 
         def make_attn_hook(registry: list[Tensor]) -> Any:
             def hook(module: nn.Module, input: tuple[Any, ...], output: Tensor) -> None:
-                if (
-                    hasattr(module, "attention_weights")
-                    and module.attention_weights is not None
-                ):
+                if hasattr(module, "attention_weights") and module.attention_weights is not None:
                     registry.append(module.attention_weights)
-
             return hook
 
         if not hasattr(self.teacher, "encoder"):
@@ -264,31 +264,34 @@ class HybridDistillationTrainer:
         if not hasattr(self.student, "encoder"):
             raise AttributeError("Student model has no 'encoder' attribute")
 
-        # Register encoder block hooks
-        for i, block in enumerate(self.teacher.encoder.blocks):
-            block.register_forward_hook(make_block_hook(self._teacher_block_outputs))
-            block.attn.register_forward_hook(make_attn_hook(self._teacher_attn_outputs))
+        if self._distill_block:
+            for block in self.teacher.encoder.blocks:
+                block.register_forward_hook(make_block_hook(self._teacher_block_outputs))
+            for block in self.student.encoder.blocks:
+                block.register_forward_hook(make_block_hook(self._student_block_outputs))
 
-        for i, block in enumerate(self.student.encoder.blocks):
-            block.register_forward_hook(make_block_hook(self._student_block_outputs))
-            block.attn.register_forward_hook(make_attn_hook(self._student_attn_outputs))
+        if self._distill_attn:
+            for block in self.teacher.encoder.blocks:
+                block.attn.register_forward_hook(make_attn_hook(self._teacher_attn_outputs))
+            for block in self.student.encoder.blocks:
+                block.attn.register_forward_hook(make_attn_hook(self._student_attn_outputs))
 
-        # Register skip connection hooks
-        if hasattr(self.teacher, "enc_down_dict"):
-            teacher_down = self.teacher.enc_down_dict[self.primary_view]
-            for block in teacher_down.conv_blocks:
-                if hasattr(block, "conv") and len(block.conv) > 0:
-                    block.conv[-1].register_forward_hook(
-                        make_skip_hook(self._teacher_skip_outputs)
-                    )
+        if self._distill_skip:
+            if hasattr(self.teacher, "enc_down_dict"):
+                teacher_down = self.teacher.enc_down_dict[self.primary_view]
+                for block in teacher_down.conv_blocks:
+                    if hasattr(block, "conv") and len(block.conv) > 0:
+                        block.conv[-1].register_forward_hook(
+                            make_skip_hook(self._teacher_skip_outputs)
+                        )
 
-        if hasattr(self.student, "enc_down_dict"):
-            student_down = self.student.enc_down_dict[self.primary_view]
-            for block in student_down.conv_blocks:
-                if hasattr(block, "conv") and len(block.conv) > 0:
-                    block.conv[-1].register_forward_hook(
-                        make_skip_hook(self._student_skip_outputs)
-                    )
+            if hasattr(self.student, "enc_down_dict"):
+                student_down = self.student.enc_down_dict[self.primary_view]
+                for block in student_down.conv_blocks:
+                    if hasattr(block, "conv") and len(block.conv) > 0:
+                        block.conv[-1].register_forward_hook(
+                            make_skip_hook(self._student_skip_outputs)
+                        )
 
     def _clear_hooks(self) -> None:
         """Clear all hook registries."""
@@ -304,7 +307,7 @@ class HybridDistillationTrainer:
         student_blocks: list[Tensor],
         teacher_blocks: list[Tensor],
     ) -> tuple[list[Tensor], list[Tensor]]:
-        """Align student and teacher blocks using depth mapping.
+        """Align student and teacher blocks via depth index mapping.
 
         Args:
             student_blocks: All student block outputs.
@@ -313,6 +316,8 @@ class HybridDistillationTrainer:
         Returns:
             Aligned (student_blocks, teacher_blocks) for distillation.
         """
+        if not teacher_blocks:
+            return student_blocks, teacher_blocks
         aligned_teacher = [teacher_blocks[i] for i in self._teacher_block_indices]
         return student_blocks, aligned_teacher
 
@@ -336,23 +341,23 @@ class HybridDistillationTrainer:
         image_dict = {k: v.to(self.device) for k, v in image_dict.items()}
         label_dict = {k: v.to(self.device) for k, v in label_dict.items()}
 
-        # Teacher forward (frozen)
-        with torch.no_grad():
-            teacher_logits = self.teacher(image_dict)
-
-        # Student forward
         student_logits = self.student(image_dict)
 
-        # Extract primary view logits and labels
+        # Skip teacher forward entirely in baseline mode — saves ~50% step time
+        # since the teacher is a large ViT and its outputs are unused when all
+        # distillation alphas are zero.
+        if not self.config.no_distill:
+            with torch.no_grad():
+                teacher_logits_view = self.teacher(image_dict)[self.primary_view]
+        else:
+            teacher_logits_view = torch.zeros_like(student_logits[self.primary_view])
+
         student_logits_view = student_logits[self.primary_view]
-        teacher_logits_view = teacher_logits[self.primary_view]
         targets = label_dict[self.primary_view]
 
-        # Squeeze singleton channel dimension if present
         if targets.dim() > student_logits_view.dim() - 1:
             targets = targets.squeeze(1)
 
-        # Align blocks using depth mapping
         student_blocks, teacher_blocks = self._align_blocks(
             self._student_block_outputs,
             self._teacher_block_outputs,
@@ -375,21 +380,19 @@ class HybridDistillationTrainer:
         )
 
         total_loss.backward()
+        torch.nn.utils.clip_grad_norm_(self.student.parameters(), max_norm=5.0)
         self.optimizer.step()
 
         return loss_components
 
-    def validate(
-        self,
-        val_loader: DataLoader,
-    ) -> dict[str, float]:
-        """Run validation.
+    def validate(self, val_loader: DataLoader) -> dict[str, float]:
+        """Run validation and return average Dice score.
 
         Args:
             val_loader: Validation data loader.
 
         Returns:
-            Dictionary of validation metrics.
+            Dictionary with key ``val_dice``.
         """
         self.student.eval()
         total_dice = 0.0
@@ -401,10 +404,10 @@ class HybridDistillationTrainer:
                 label_dict = {k: v.to(self.device) for k, v in label_dict.items()}
 
                 student_logits = self.student(image_dict)
+                self._clear_hooks()
                 student_logits_view = student_logits[self.primary_view]
                 targets = label_dict[self.primary_view]
 
-                # Squeeze singleton channel dimension if present
                 if targets.dim() > student_logits_view.dim() - 1:
                     targets = targets.squeeze(1)
 
@@ -442,17 +445,14 @@ class HybridDistillationTrainer:
                 dice_scores.append((2.0 * intersection / union).item())
         return sum(dice_scores) / len(dice_scores) if dice_scores else 0.0
 
-    def train_epoch(
-        self,
-        train_loader: DataLoader,
-    ) -> dict[str, float]:
+    def train_epoch(self, train_loader: DataLoader) -> dict[str, float]:
         """Train for one epoch.
 
         Args:
             train_loader: Training data loader.
 
         Returns:
-            Dictionary of average training metrics.
+            Dictionary of average training loss components.
         """
         self.student.train()
 
@@ -473,19 +473,21 @@ class HybridDistillationTrainer:
                 {k: f"{v / num_batches:.4f}" for k, v in total_losses.items()}
             )
 
-        avg_losses = {k: v / num_batches for k, v in total_losses.items()}
-        return avg_losses
+        return {k: v / num_batches for k, v in total_losses.items()}
 
     def fit(
         self,
         train_loader: DataLoader,
         val_loader: DataLoader | None = None,
+        epoch_logger: Any | None = None,
     ) -> None:
         """Run the full training loop.
 
         Args:
             train_loader: Training data loader.
             val_loader: Optional validation data loader.
+            epoch_logger: Optional :class:`~src.run_io.EpochLogger` instance;
+                if provided, per-epoch metrics are streamed to a CSV file.
         """
         self.config.output_dir.mkdir(parents=True, exist_ok=True)
 
@@ -498,15 +500,20 @@ class HybridDistillationTrainer:
                 + ", ".join(f"{k}: {v:.4f}" for k, v in train_metrics.items())
             )
 
+            row: dict[str, float] = {"epoch": float(epoch), **train_metrics}
+
             if val_loader is not None and epoch % self.config.eval_interval == 0:
                 val_metrics = self.validate(val_loader)
-                logger.info(
-                    f"Epoch {epoch} — Validation Dice: {val_metrics['val_dice']:.4f}"
-                )
+                logger.info(f"Epoch {epoch} — Val Dice: {val_metrics['val_dice']:.4f}")
+                row.update(val_metrics)
 
                 if val_metrics["val_dice"] > self.best_val_dice:
                     self.best_val_dice = val_metrics["val_dice"]
                     self.save_checkpoint(self.config.output_dir / "best_model.pt")
+
+            self.metric_history.append(row)
+            if epoch_logger is not None:
+                epoch_logger.log(epoch, {k: v for k, v in row.items() if k != "epoch"})
 
             self.scheduler.step()
 
@@ -520,15 +527,17 @@ class HybridDistillationTrainer:
             filepath: Path to save the checkpoint.
         """
         filepath = Path(filepath)
-        checkpoint = {
-            "epoch": self.epoch,
-            "student_state_dict": self.student.state_dict(),
-            "kd_loss_state_dict": self.kd_loss.state_dict(),
-            "optimizer_state_dict": self.optimizer.state_dict(),
-            "scheduler_state_dict": self.scheduler.state_dict(),
-            "best_val_dice": self.best_val_dice,
-        }
-        torch.save(checkpoint, filepath)
+        torch.save(
+            {
+                "epoch": self.epoch,
+                "student_state_dict": self.student.state_dict(),
+                "kd_loss_state_dict": self.kd_loss.state_dict(),
+                "optimizer_state_dict": self.optimizer.state_dict(),
+                "scheduler_state_dict": self.scheduler.state_dict(),
+                "best_val_dice": self.best_val_dice,
+            },
+            filepath,
+        )
         logger.info(f"Checkpoint saved to {filepath}")
 
     def load_checkpoint(self, filepath: Path | str) -> None:
@@ -538,7 +547,7 @@ class HybridDistillationTrainer:
             filepath: Path to the checkpoint file.
         """
         filepath = Path(filepath)
-        checkpoint = torch.load(filepath, map_location=self.device)
+        checkpoint = torch.load(filepath, map_location=self.device, weights_only=True)
 
         self.student.load_state_dict(checkpoint["student_state_dict"])
         self.kd_loss.load_state_dict(checkpoint["kd_loss_state_dict"])
@@ -550,5 +559,5 @@ class HybridDistillationTrainer:
         logger.info(f"Checkpoint loaded from {filepath}")
 
 
-# Alias for backward compatibility with pipeline.py
+# Backward-compatibility alias
 KDTrainer = HybridDistillationTrainer

@@ -1,11 +1,16 @@
-"""Evaluation metrics for segmentation models: F1 and AUROC."""
+"""Evaluation metrics for cardiac segmentation: Dice, HD95, and EF MAE."""
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
 import numpy as np
+import pandas as pd
 import torch
-import torch.nn.functional as F
-from torch import Tensor, nn
+from monai.metrics import DiceMetric, HausdorffDistanceMetric
+from monai.networks.utils import one_hot
+from torch import nn
 from torch.utils.data import DataLoader
 from tqdm import tqdm
 
@@ -14,29 +19,7 @@ from cinema.log import get_logger
 logger = get_logger(__name__)
 
 CLASS_NAMES = ["Background", "LV", "MYO", "RV"]
-
-
-def _binary_auroc(scores: np.ndarray, labels: np.ndarray) -> float:
-    """Compute binary AUROC via the trapezoidal rule.
-
-    Args:
-        scores: Predicted probability scores, shape (N,).
-        labels: Binary ground-truth labels, shape (N,).
-
-    Returns:
-        AUROC value in [0, 1], or nan if only one class present.
-    """
-    n_pos = labels.sum()
-    n_neg = len(labels) - n_pos
-    if n_pos == 0 or n_neg == 0:
-        return float("nan")
-
-    order = np.argsort(scores)[::-1]
-    labels_sorted = labels[order]
-
-    tpr = np.concatenate([[0.0], np.cumsum(labels_sorted) / n_pos])
-    fpr = np.concatenate([[0.0], np.cumsum(1 - labels_sorted) / n_neg])
-    return float(np.trapezoid(tpr, fpr))
+_LV_CLASS = 1  # left-ventricular cavity, used for EF computation
 
 
 def evaluate_model(
@@ -45,35 +28,45 @@ def evaluate_model(
     device: torch.device,
     view: str,
     num_classes: int = 4,
+    compute_hd95: bool = True,
+    compute_ef: bool = True,
 ) -> dict[str, float | list[float]]:
-    """Evaluate a segmentation model on the validation set.
+    """Evaluate a segmentation model with Dice, HD95, and optionally EF MAE.
 
-    Computes per-class and macro-averaged F1 score and AUROC.
+    Dice and HD95 are computed per class (background excluded from the macro
+    average) using MONAI metrics.  EF MAE assumes the val loader iterates ED
+    then ES frames consecutively per patient (no shuffle), which holds for
+    all dataset classes in this codebase.
 
     Args:
-        model: Model to evaluate (must accept image_dict and return logit_dict).
-        val_loader: Validation DataLoader yielding (image_dict, label_dict).
-        device: Device to run inference on.
-        view: Primary view key used to extract logits/labels (e.g. "sax").
-        num_classes: Number of segmentation classes.
+        model: Model accepting ``image_dict`` and returning ``logit_dict``.
+        val_loader: Validation DataLoader yielding ``(image_dict, label_dict)``.
+            Must use ``batch_size=1`` for EF computation to be correct.
+        device: Compute device.
+        view: Primary view key used to extract logits and labels (e.g. ``"sax"``).
+        num_classes: Number of segmentation classes including background.
+        compute_hd95: If False, skip HD95 (slow for large 3-D volumes).
+        compute_ef: If False, skip ejection-fraction MAE.
 
     Returns:
         Dictionary with keys:
-            - "f1_per_class": list of F1 per class
-            - "f1_macro": macro-averaged F1 (excludes nan)
-            - "auroc_per_class": list of AUROC per class
-            - "auroc_macro": macro-averaged AUROC (excludes nan)
+            - ``dice_per_class``: per-class Dice (background is ``nan``).
+            - ``dice_macro``: mean Dice over non-background classes.
+            - ``hd95_per_class``: per-class HD95 in voxels (background is ``nan``).
+            - ``hd95_macro``: mean HD95 over non-background classes.
+            - ``ef_mae``: EF MAE in percentage points, or ``nan`` if skipped.
     """
     model.eval()
 
-    # Accumulators (CPU, float16 for memory efficiency)
-    all_probs: list[np.ndarray] = []   # (N, C) per batch, concatenated
-    all_labels: list[np.ndarray] = []  # (N,)   per batch, concatenated
+    dice_metric = DiceMetric(
+        include_background=False, reduction="mean_batch", get_not_nans=False
+    )
+    hd95_metric = HausdorffDistanceMetric(
+        include_background=False, percentile=95, reduction="mean_batch", get_not_nans=False
+    ) if compute_hd95 else None
 
-    # Per-class TP/FP/FN for F1
-    tp = np.zeros(num_classes, dtype=np.float64)
-    fp = np.zeros(num_classes, dtype=np.float64)
-    fn = np.zeros(num_classes, dtype=np.float64)
+    lv_pred: list[float] = []
+    lv_gt: list[float] = []
 
     with torch.no_grad():
         for image_dict, label_dict in tqdm(val_loader, desc=f"Evaluating ({view})", leave=False):
@@ -82,60 +75,74 @@ def evaluate_model(
 
             logits = model(image_dict)[view]
 
-            # Squeeze singleton channel dim if present
             if targets.dim() == logits.dim():
-                targets = targets.squeeze(1)
+                targets = targets.squeeze(1)  # (B, *spatial)
 
-            probs = F.softmax(logits, dim=1)  # (B, C, *spatial)
-            preds = torch.argmax(probs, dim=1)  # (B, *spatial)
+            preds = torch.argmax(logits, dim=1)  # (B, *spatial)
 
-            # Flatten spatial dims: (B, C, *spatial) → (N, C)
-            b, c = probs.shape[:2]
-            probs_flat = probs.reshape(b, c, -1).permute(0, 2, 1).reshape(-1, c)
-            labels_flat = targets.reshape(-1)
+            # one_hot expects (B, 1, *spatial) long tensors
+            preds_oh = one_hot(preds.unsqueeze(1), num_classes=num_classes)
+            targets_oh = one_hot(targets.unsqueeze(1).long(), num_classes=num_classes)
 
-            all_probs.append(probs_flat.cpu().to(torch.float16).numpy())
-            all_labels.append(labels_flat.cpu().numpy().astype(np.int32))
+            dice_metric(y_pred=preds_oh, y=targets_oh)
+            if hd95_metric is not None:
+                hd95_metric(y_pred=preds_oh, y=targets_oh)
 
-            # Accumulate TP/FP/FN
-            preds_np = preds.cpu().numpy().reshape(-1)
-            labels_np = labels_flat.cpu().numpy().reshape(-1)
-            for c_idx in range(num_classes):
-                pred_c = preds_np == c_idx
-                true_c = labels_np == c_idx
-                tp[c_idx] += (pred_c & true_c).sum()
-                fp[c_idx] += (pred_c & ~true_c).sum()
-                fn[c_idx] += (~pred_c & true_c).sum()
+            if compute_ef:
+                for b in range(preds.shape[0]):
+                    lv_pred.append(float((preds[b] == _LV_CLASS).sum().item()))
+                    lv_gt.append(float((targets[b] == _LV_CLASS).sum().item()))
 
-    # F1 per class
-    f1_per_class: list[float] = []
-    for c_idx in range(num_classes):
-        denom = 2 * tp[c_idx] + fp[c_idx] + fn[c_idx]
-        f1 = (2 * tp[c_idx] / denom).item() if denom > 0 else float("nan")
-        f1_per_class.append(f1)
+    # Dice: aggregate() → (C-1,) with background excluded
+    dice_vals = dice_metric.aggregate().tolist()
+    dice_metric.reset()
+    dice_per_class = [float("nan")] + dice_vals  # restore background slot
+    valid_dice = [v for v in dice_vals if not np.isnan(v)]
+    dice_macro = float(np.mean(valid_dice)) if valid_dice else float("nan")
 
-    valid_f1 = [v for v in f1_per_class if not np.isnan(v)]
-    f1_macro = float(np.mean(valid_f1)) if valid_f1 else float("nan")
+    # HD95
+    if hd95_metric is not None:
+        hd95_vals = hd95_metric.aggregate().tolist()
+        hd95_metric.reset()
+        hd95_per_class = [float("nan")] + hd95_vals
+        valid_hd = [v for v in hd95_vals if not np.isnan(v)]
+        hd95_macro = float(np.mean(valid_hd)) if valid_hd else float("nan")
+    else:
+        hd95_per_class = [float("nan")] * num_classes
+        hd95_macro = float("nan")
 
-    # AUROC per class (one-vs-rest)
-    all_probs_np = np.concatenate(all_probs, axis=0).astype(np.float32)  # (N, C)
-    all_labels_np = np.concatenate(all_labels, axis=0)                    # (N,)
-
-    auroc_per_class: list[float] = []
-    for c_idx in range(num_classes):
-        scores = all_probs_np[:, c_idx]
-        binary_labels = (all_labels_np == c_idx).astype(np.float32)
-        auroc_per_class.append(_binary_auroc(scores, binary_labels))
-
-    valid_auroc = [v for v in auroc_per_class if not np.isnan(v)]
-    auroc_macro = float(np.mean(valid_auroc)) if valid_auroc else float("nan")
+    ef_mae = _compute_ef_mae(lv_pred, lv_gt) if compute_ef and len(lv_pred) >= 2 else float("nan")
 
     return {
-        "f1_per_class": f1_per_class,
-        "f1_macro": f1_macro,
-        "auroc_per_class": auroc_per_class,
-        "auroc_macro": auroc_macro,
+        "dice_per_class": dice_per_class,
+        "dice_macro": dice_macro,
+        "hd95_per_class": hd95_per_class,
+        "hd95_macro": hd95_macro,
+        "ef_mae": ef_mae,
     }
+
+
+def _compute_ef_mae(pred_vols: list[float], gt_vols: list[float]) -> float:
+    """Compute EF MAE by pairing consecutive samples as (ED, ES).
+
+    EF = (EDV − ESV) / EDV × 100.  Pairs where EDV == 0 are skipped.
+
+    Args:
+        pred_vols: Predicted LV voxel counts, one per val sample.
+        gt_vols: Ground-truth LV voxel counts, one per val sample.
+
+    Returns:
+        Mean absolute error in EF percentage points.
+    """
+    maes: list[float] = []
+    for i in range(0, len(pred_vols) - 1, 2):
+        p_ed, p_es = pred_vols[i], pred_vols[i + 1]
+        g_ed, g_es = gt_vols[i], gt_vols[i + 1]
+        if g_ed > 0:
+            ef_gt = (g_ed - g_es) / g_ed * 100.0
+            ef_pred = (p_ed - p_es) / max(p_ed, 1.0) * 100.0
+            maes.append(abs(ef_pred - ef_gt))
+    return float(np.mean(maes)) if maes else float("nan")
 
 
 def print_comparison(
@@ -155,37 +162,94 @@ def print_comparison(
     def fmt(v: float) -> str:
         return f"{v:.4f}" if not np.isnan(v) else "  nan "
 
-    header = f"{'Metric':<22} {'Teacher':>{col_w}} {'Student':>{col_w}} {'Delta':>{col_w}}"
-    print("\n" + "=" * len(header))
-    print(header)
-    print("-" * len(header))
+    header = f"{'Metric':<24} {'Teacher':>{col_w}} {'Student':>{col_w}} {'Delta':>{col_w}}"
+    sep = "=" * len(header)
+    print(f"\n{sep}\n{header}\n{'-' * len(header)}")
 
-    # F1 per class
-    f1_t = teacher_metrics["f1_per_class"]
-    f1_s = student_metrics["f1_per_class"]
-    for i in range(num_classes):
-        name = f"F1  {CLASS_NAMES[i] if i < len(CLASS_NAMES) else i}"
-        delta = f1_s[i] - f1_t[i] if not (np.isnan(f1_s[i]) or np.isnan(f1_t[i])) else float("nan")
-        print(f"{name:<22} {fmt(f1_t[i]):>{col_w}} {fmt(f1_s[i]):>{col_w}} {fmt(delta):>{col_w}}")
+    def _print_rows(
+        per_class_key: str,
+        macro_key: str,
+        label: str,
+    ) -> None:
+        t_cls = teacher_metrics[per_class_key]
+        s_cls = student_metrics[per_class_key]
+        for i in range(num_classes):
+            name = CLASS_NAMES[i] if i < len(CLASS_NAMES) else str(i)
+            t, s = t_cls[i], s_cls[i]
+            delta = s - t if not (np.isnan(s) or np.isnan(t)) else float("nan")
+            print(f"{f'{label} {name}':<24} {fmt(t):>{col_w}} {fmt(s):>{col_w}} {fmt(delta):>{col_w}}")
+        t_mac = teacher_metrics[macro_key]
+        s_mac = student_metrics[macro_key]
+        delta_mac = s_mac - t_mac if not (np.isnan(s_mac) or np.isnan(t_mac)) else float("nan")
+        print(f"{f'{label} Macro':<24} {fmt(t_mac):>{col_w}} {fmt(s_mac):>{col_w}} {fmt(delta_mac):>{col_w}}")
 
-    f1_t_mac = teacher_metrics["f1_macro"]
-    f1_s_mac = student_metrics["f1_macro"]
-    delta_mac = f1_s_mac - f1_t_mac if not (np.isnan(f1_s_mac) or np.isnan(f1_t_mac)) else float("nan")
-    print(f"{'F1  Macro':<22} {fmt(f1_t_mac):>{col_w}} {fmt(f1_s_mac):>{col_w}} {fmt(delta_mac):>{col_w}}")
+    _print_rows("dice_per_class", "dice_macro", "Dice")
+    print(f"{'-' * len(header)}")
+    _print_rows("hd95_per_class", "hd95_macro", "HD95")
 
-    print("-" * len(header))
+    print(f"{'-' * len(header)}")
+    ef_t = teacher_metrics.get("ef_mae", float("nan"))
+    ef_s = student_metrics.get("ef_mae", float("nan"))
+    ef_delta = ef_s - ef_t if not (np.isnan(ef_s) or np.isnan(ef_t)) else float("nan")
+    print(f"{'EF MAE (%)':<24} {fmt(ef_t):>{col_w}} {fmt(ef_s):>{col_w}} {fmt(ef_delta):>{col_w}}")
+    print(f"{sep}\n")
 
-    # AUROC per class
-    auc_t = teacher_metrics["auroc_per_class"]
-    auc_s = student_metrics["auroc_per_class"]
-    for i in range(num_classes):
-        name = f"AUROC {CLASS_NAMES[i] if i < len(CLASS_NAMES) else i}"
-        delta = auc_s[i] - auc_t[i] if not (np.isnan(auc_s[i]) or np.isnan(auc_t[i])) else float("nan")
-        print(f"{name:<22} {fmt(auc_t[i]):>{col_w}} {fmt(auc_s[i]):>{col_w}} {fmt(delta):>{col_w}}")
 
-    auc_t_mac = teacher_metrics["auroc_macro"]
-    auc_s_mac = student_metrics["auroc_macro"]
-    delta_auc_mac = auc_s_mac - auc_t_mac if not (np.isnan(auc_s_mac) or np.isnan(auc_t_mac)) else float("nan")
-    print(f"{'AUROC Macro':<22} {fmt(auc_t_mac):>{col_w}} {fmt(auc_s_mac):>{col_w}} {fmt(delta_auc_mac):>{col_w}}")
+def export_results(
+    teacher_metrics: dict[str, float | list[float]],
+    student_metrics: dict[str, float | list[float]],
+    output_dir: Path,
+    num_classes: int = 4,
+) -> None:
+    """Export evaluation results to CSV, Excel, and JSON.
 
-    print("=" * len(header) + "\n")
+    CSV columns: ``class``, ``metric``, ``teacher``, ``student``, ``delta``.
+    Metrics written: ``dice``, ``hd95``, ``ef_mae``.
+
+    Args:
+        teacher_metrics: Metrics dict from :func:`evaluate_model` for teacher.
+        student_metrics: Metrics dict from :func:`evaluate_model` for student.
+        output_dir: Root output directory; results go into a ``results/`` sub-dir.
+        num_classes: Number of segmentation classes.
+    """
+    results_dir = Path(output_dir) / "results"
+    results_dir.mkdir(parents=True, exist_ok=True)
+
+    rows: list[dict] = []
+
+    def _add_per_class(t_vals: list, s_vals: list, metric: str) -> None:
+        for i in range(num_classes):
+            name = CLASS_NAMES[i] if i < len(CLASS_NAMES) else str(i)
+            t, s = t_vals[i], s_vals[i]
+            delta = s - t if not (np.isnan(s) or np.isnan(t)) else float("nan")
+            rows.append({"class": name, "metric": metric, "teacher": t, "student": s, "delta": delta})
+
+    def _add_macro(t_mac: float, s_mac: float, metric: str) -> None:
+        delta = s_mac - t_mac if not (np.isnan(s_mac) or np.isnan(t_mac)) else float("nan")
+        rows.append({"class": "macro", "metric": metric, "teacher": t_mac, "student": s_mac, "delta": delta})
+
+    _add_per_class(teacher_metrics["dice_per_class"], student_metrics["dice_per_class"], "dice")
+    _add_macro(teacher_metrics["dice_macro"], student_metrics["dice_macro"], "dice")
+
+    _add_per_class(teacher_metrics["hd95_per_class"], student_metrics["hd95_per_class"], "hd95")
+    _add_macro(teacher_metrics["hd95_macro"], student_metrics["hd95_macro"], "hd95")
+
+    ef_t = teacher_metrics.get("ef_mae", float("nan"))
+    ef_s = student_metrics.get("ef_mae", float("nan"))
+    ef_delta = ef_s - ef_t if not (np.isnan(ef_s) or np.isnan(ef_t)) else float("nan")
+    rows.append({"class": "all", "metric": "ef_mae", "teacher": ef_t, "student": ef_s, "delta": ef_delta})
+
+    df = pd.DataFrame(rows)
+
+    csv_path = results_dir / "eval_summary.csv"
+    df.to_csv(csv_path, index=False)
+
+    xlsx_path = results_dir / "eval_summary.xlsx"
+    with pd.ExcelWriter(xlsx_path, engine="openpyxl") as writer:
+        df.to_excel(writer, sheet_name="metrics", index=False)
+
+    json_path = results_dir / "eval_metrics.json"
+    with json_path.open("w") as fh:
+        json.dump({"teacher": teacher_metrics, "student": student_metrics}, fh, indent=2)
+
+    logger.info(f"Results saved to {results_dir}")

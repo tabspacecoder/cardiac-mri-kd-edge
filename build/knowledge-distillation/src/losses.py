@@ -82,6 +82,7 @@ class KDLoss(nn.Module):
         attn_heads_student: int = 4,
         attn_heads_teacher: int = 12,
         n_dims: int = 3,
+        num_classes: int = 4,
     ) -> None:
         """Initialize KD loss.
 
@@ -99,6 +100,7 @@ class KDLoss(nn.Module):
             attn_heads_student: Number of attention heads in student.
             attn_heads_teacher: Number of attention heads in teacher.
             n_dims: Spatial dimensions (2 for LAX, 3 for SAX).
+            num_classes: Number of segmentation classes (derived from model out_chans).
         """
         super().__init__()
         self.alpha_skip = alpha_skip
@@ -135,7 +137,7 @@ class KDLoss(nn.Module):
         )
         nn.init.dirac_(self.attn_projector.weight)
 
-        self.dice_loss = DiceLoss(num_classes=4)
+        self.dice_loss = DiceLoss(num_classes=num_classes)
         self.ce_loss = nn.CrossEntropyLoss()
 
     def _skip_loss(
@@ -236,12 +238,17 @@ class KDLoss(nn.Module):
         block_loss = self._block_loss(student_blocks, teacher_blocks)
         attn_loss = self._attn_loss(student_attns, teacher_attns)
 
-        # Response distillation (KL-div on temperature-softened logits)
+        # Response distillation (KL-div on temperature-softened logits).
+        # logits are dense per-voxel maps (B, C, *spatial); "batchmean" only
+        # divides by B, so it sums instead of averaging over the channel and
+        # spatial dims (~6e5 voxels for a 192x192x16 SAX patch), inflating the
+        # loss ~1e6x and letting it dominate every other term. Sum over the
+        # class dim only, then mean over batch and spatial dims.
         teacher_probs = F.softmax(teacher_logits / self.temperature, dim=1)
         student_log_probs = F.log_softmax(student_logits / self.temperature, dim=1)
         response_loss = F.kl_div(
-            student_log_probs, teacher_probs, reduction="batchmean"
-        ) * (self.temperature**2)
+            student_log_probs, teacher_probs, reduction="none"
+        ).sum(dim=1).mean() * (self.temperature**2)
 
         dice_loss = self.dice_loss(student_logits, targets)
         ce_loss = self.ce_loss(student_logits.float(), targets.long())

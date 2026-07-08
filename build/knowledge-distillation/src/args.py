@@ -1,5 +1,7 @@
 """Argument parsing and typed config for the knowledge distillation pipeline."""
 
+from __future__ import annotations
+
 import argparse
 from dataclasses import dataclass
 from pathlib import Path
@@ -19,6 +21,7 @@ class RunConfig:
     task: Task
     views: list[View]
     seed: int
+    run_seed: int
     data_dir: Path | None
     download: bool
 
@@ -31,6 +34,7 @@ class RunConfig:
     lr: float
     workers: int
     eval_interval: int
+    no_distill: bool
 
     # ---- Loss weights ----
     alpha_skip: float
@@ -87,11 +91,18 @@ def parse_args() -> RunConfig:
         help="Teacher model seed (selects which fine-tuned checkpoint to load)",
     )
     parser.add_argument(
+        "--run-seed",
+        type=int,
+        default=42,
+        help="Global RNG seed for training (Python/NumPy/PyTorch). "
+             "Controls data splits and weight initialisation.",
+    )
+    parser.add_argument(
         "--data-dir",
         type=Path,
         default=None,
         help="Root directory for pre-processed NIfTI files. "
-        "If omitted, data is downloaded from HuggingFace.",
+             "If omitted, data is downloaded from HuggingFace.",
     )
     parser.add_argument(
         "--download",
@@ -139,6 +150,11 @@ def parse_args() -> RunConfig:
         default=5,
         help="Run validation every N epochs",
     )
+    parser.add_argument(
+        "--no-distill",
+        action="store_true",
+        help="Disable all KD losses and train with task loss only (baseline mode)",
+    )
 
     # ---- Loss weights ----
     parser.add_argument(
@@ -150,14 +166,20 @@ def parse_args() -> RunConfig:
     parser.add_argument(
         "--alpha-block",
         type=float,
-        default=1.0,
-        help="Weight for per-block transformer feature distillation loss",
+        default=0.0,
+        help="Weight for per-block transformer feature distillation loss. "
+             "Disabled by default (0.0); set >0 to enable.",
     )
     parser.add_argument(
         "--alpha-attn",
         type=float,
-        default=0.5,
-        help="Weight for attention map distillation loss",
+        default=0.0,
+        help="Weight for attention map distillation loss. Disabled by default "
+             "(0.0): enabling it monkey-patches Attention.forward to recompute "
+             "the full Q.K matrix on every step for both models, roughly "
+             "doubling encoder cost — very slow against a large ViT teacher on "
+             "3D SAX volumes. Set >0 only if you specifically need "
+             "attention-map distillation.",
     )
     parser.add_argument(
         "--alpha-resp",
@@ -192,6 +214,7 @@ def parse_args() -> RunConfig:
         task=ns.task,
         views=ns.views,
         seed=ns.seed,
+        run_seed=ns.run_seed,
         data_dir=ns.data_dir,
         download=ns.download,
         preset=ns.preset,
@@ -200,6 +223,7 @@ def parse_args() -> RunConfig:
         lr=ns.lr,
         workers=ns.workers,
         eval_interval=ns.eval_interval,
+        no_distill=ns.no_distill,
         alpha_skip=ns.alpha_skip,
         alpha_block=ns.alpha_block,
         alpha_attn=ns.alpha_attn,

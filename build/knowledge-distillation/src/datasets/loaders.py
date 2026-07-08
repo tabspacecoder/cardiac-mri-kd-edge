@@ -1,5 +1,7 @@
 """Dataset and DataLoader construction for knowledge distillation."""
 
+from __future__ import annotations
+
 from collections.abc import Callable
 from pathlib import Path
 
@@ -54,46 +56,68 @@ def _build_acdc_datasets(
     data_dir: str | Path | None,
     patch_size: tuple[int, int, int],
     val_fraction: float,
+    test_fraction: float,
     seed: int,
     is_multi: bool,
     force_download: bool = False,
-) -> tuple[Dataset, Dataset]:
-    """Build ACDC train/val Datasets for SAX segmentation.
+) -> tuple[Dataset, Dataset, Dataset | None]:
+    """Build ACDC train/val/test Datasets for SAX segmentation.
+
+    A stratified split (by pathology) is performed on ``train.csv``:
+    ``test_fraction`` patients are held out first, then ``val_fraction`` of
+    the remainder become validation.  When ``test_fraction=0`` the test set
+    is ``None``.
 
     Args:
         data_dir: Local root or None to auto-download.
         patch_size: Spatial padding size (H, W, D).
-        val_fraction: Fraction of patients reserved for validation.
-        seed: RNG seed for the stratified train/val split.
+        val_fraction: Fraction of non-test patients reserved for validation.
+        test_fraction: Fraction of all patients held out as unbiased test set.
+        seed: RNG seed for the stratified split.
         is_multi: True when part of a multi-dataset build.
         force_download: If True, re-download even if already cached.
 
     Returns:
-        Tuple of (train_dataset, val_dataset).
+        Tuple of (train_dataset, val_dataset, test_dataset_or_None).
     """
     root = _resolve_root(Datasets.ACDC, data_dir, is_multi, download_acdc, force_download)
-
     meta_df = pd.read_csv(root / "train.csv")
     rng = np.random.default_rng(seed)
-    val_pids = (
-        meta_df.groupby("pathology")
-        .apply(
-            lambda g: g.sample(
-                max(1, int(len(g) * val_fraction)),
-                random_state=int(rng.integers(1 << 31)),
-            ),
-            include_groups=False,
-        )["pid"]
-        .tolist()
-    )
-    train_df = meta_df[~meta_df["pid"].isin(val_pids)]
-    val_df = meta_df[meta_df["pid"].isin(val_pids)]
+
+    def _stratified_sample(df: pd.DataFrame, fraction: float) -> list:
+        return (
+            df.groupby("pathology")
+            .apply(
+                lambda g: g.sample(
+                    max(1, int(len(g) * fraction)),
+                    random_state=int(rng.integers(1 << 31)),
+                ),
+                include_groups=False,
+            )["pid"]
+            .tolist()
+        )
+
+    # Hold out test set first so it is never used for model selection.
+    test_pids: list = []
+    if test_fraction > 0:
+        test_pids = _stratified_sample(meta_df, test_fraction)
+
+    remaining_df = meta_df[~meta_df["pid"].isin(test_pids)]
+    val_pids = _stratified_sample(remaining_df, val_fraction)
+
+    train_df = remaining_df[~remaining_df["pid"].isin(val_pids)]
+    val_df = remaining_df[remaining_df["pid"].isin(val_pids)]
 
     train_data = root / "train"
     train_ds = ACDCDataset(train_data, train_df, patch_size)
     val_ds = ACDCDataset(train_data, val_df, patch_size)
-    logger.info(f"ACDC — {len(train_ds)} train, {len(val_ds)} val samples")
-    return train_ds, val_ds
+    test_ds = ACDCDataset(train_data, meta_df[meta_df["pid"].isin(test_pids)], patch_size) if test_pids else None
+
+    logger.info(
+        f"ACDC — {len(train_ds)} train, {len(val_ds)} val"
+        + (f", {len(test_ds)} test" if test_ds else "")
+    )
+    return train_ds, val_ds, test_ds
 
 
 def _build_mnms_datasets(
@@ -101,11 +125,10 @@ def _build_mnms_datasets(
     patch_size: tuple[int, int, int],
     is_multi: bool,
     force_download: bool = False,
-) -> tuple[Dataset, Dataset]:
+) -> tuple[Dataset, Dataset, Dataset | None]:
     """Build M&Ms train/val Datasets for SAX segmentation.
 
-    Expects pre-split ``train_metadata.csv`` / ``val_metadata.csv`` under root,
-    with ``train/`` and ``val/`` sub-directories.
+    M&Ms provides pre-defined train/val splits; no test split is created.
 
     Args:
         data_dir: Local root or None to auto-download.
@@ -114,7 +137,7 @@ def _build_mnms_datasets(
         force_download: If True, re-download even if already cached.
 
     Returns:
-        Tuple of (train_dataset, val_dataset).
+        Tuple of (train_dataset, val_dataset, None).
     """
     root = _resolve_root(Datasets.MNMS, data_dir, is_multi, download_mnms, force_download)
 
@@ -123,8 +146,8 @@ def _build_mnms_datasets(
 
     train_ds = MnMsDataset(root / "train", train_df, patch_size)
     val_ds = MnMsDataset(root / "val", val_df, patch_size)
-    logger.info(f"M&Ms — {len(train_ds)} train, {len(val_ds)} val samples")
-    return train_ds, val_ds
+    logger.info(f"M&Ms — {len(train_ds)} train, {len(val_ds)} val")
+    return train_ds, val_ds, None
 
 
 def _build_mnms2_datasets(
@@ -133,22 +156,20 @@ def _build_mnms2_datasets(
     patch_size: tuple[int, ...],
     is_multi: bool,
     force_download: bool = False,
-) -> tuple[Dataset, Dataset]:
+) -> tuple[Dataset, Dataset, Dataset | None]:
     """Build M&Ms2 train/val Datasets for SAX and/or LAX_4C segmentation.
 
-    Expects pre-split ``train_metadata.csv`` / ``val_metadata.csv`` under root,
-    with ``train/`` and ``val/`` sub-directories.
+    M&Ms2 provides pre-defined train/val splits; no test split is created.
 
     Args:
         views: Views to load (subset of ``["sax", "lax_4c"]``).
         data_dir: Local root or None to auto-download.
-        patch_size: SAX spatial patch size (H, W, D); LAX size is inferred as
-            the first two elements.
+        patch_size: SAX spatial patch size (H, W, D); LAX size inferred from first two elements.
         is_multi: True when part of a multi-dataset build.
         force_download: If True, re-download even if already cached.
 
     Returns:
-        Tuple of (train_dataset, val_dataset).
+        Tuple of (train_dataset, val_dataset, None).
     """
     root = _resolve_root(Datasets.MNMS2, data_dir, is_multi, download_mnms2, force_download)
 
@@ -160,8 +181,8 @@ def _build_mnms2_datasets(
 
     train_ds = MnMs2Dataset(root / "train", train_df, views, patch_size_sax, patch_size_lax)
     val_ds = MnMs2Dataset(root / "val", val_df, views, patch_size_sax, patch_size_lax)
-    logger.info(f"M&Ms2 views={views} — {len(train_ds)} train, {len(val_ds)} val samples")
-    return train_ds, val_ds
+    logger.info(f"M&Ms2 views={views} — {len(train_ds)} train, {len(val_ds)} val")
+    return train_ds, val_ds, None
 
 
 def _build_landmark_datasets(
@@ -170,10 +191,8 @@ def _build_landmark_datasets(
     patch_size: tuple[int, int],
     is_multi: bool,
     force_download: bool = False,
-) -> tuple[Dataset, Dataset]:
+) -> tuple[Dataset, Dataset, Dataset | None]:
     """Build Landmark train/val Datasets for heatmap distillation.
-
-    Expects pre-split ``{view}_train.csv`` / ``{view}_val.csv`` under root.
 
     Args:
         view: LAX view name (``lax_2c`` or ``lax_4c``).
@@ -183,7 +202,7 @@ def _build_landmark_datasets(
         force_download: If True, re-download even if already cached.
 
     Returns:
-        Tuple of (train_dataset, val_dataset).
+        Tuple of (train_dataset, val_dataset, None).
     """
     root = _resolve_root(Datasets.LANDMARK, data_dir, is_multi, download_landmark, force_download)
 
@@ -192,8 +211,8 @@ def _build_landmark_datasets(
 
     train_ds = LandmarkDataset(root, train_df, view, patch_size)
     val_ds = LandmarkDataset(root, val_df, view, patch_size)
-    logger.info(f"Landmark/{view} — {len(train_ds)} train, {len(val_ds)} val samples")
-    return train_ds, val_ds
+    logger.info(f"Landmark/{view} — {len(train_ds)} train, {len(val_ds)} val")
+    return train_ds, val_ds, None
 
 
 def _build_single_datasets(
@@ -203,10 +222,11 @@ def _build_single_datasets(
     patch_size: tuple[int, ...],
     task: Task,
     val_fraction: float,
+    test_fraction: float,
     seed: int,
     is_multi: bool,
     force_download: bool = False,
-) -> tuple[Dataset, Dataset]:
+) -> tuple[Dataset, Dataset, Dataset | None]:
     """Dispatch to the appropriate dataset builder for one dataset.
 
     Args:
@@ -216,12 +236,13 @@ def _build_single_datasets(
         patch_size: Primary spatial patch size.
         task: Distillation task type.
         val_fraction: Validation fraction (ACDC only).
-        seed: RNG seed for val split (ACDC only).
+        test_fraction: Held-out test fraction (ACDC only).
+        seed: RNG seed for val/test split (ACDC only).
         is_multi: True when building as part of a multi-dataset run.
         force_download: If True, re-download even if already cached.
 
     Returns:
-        Tuple of (train_dataset, val_dataset).
+        Tuple of (train_dataset, val_dataset, test_dataset_or_None).
     """
     if task == Task.LANDMARK_HEATMAP:
         return _build_landmark_datasets(
@@ -232,12 +253,12 @@ def _build_single_datasets(
             force_download=force_download,
         )
 
-    # Segmentation tasks.
     if dataset == Datasets.ACDC:
         return _build_acdc_datasets(
             data_dir=data_dir,
             patch_size=patch_size[:3],
             val_fraction=val_fraction,
+            test_fraction=test_fraction,
             seed=seed,
             is_multi=is_multi,
             force_download=force_download,
@@ -257,9 +278,7 @@ def _build_single_datasets(
             is_multi=is_multi,
             force_download=force_download,
         )
-    raise NotImplementedError(
-        f"Dataset '{dataset}' is not supported for segmentation."
-    )
+    raise NotImplementedError(f"Dataset '{dataset}' is not supported for segmentation.")
 
 
 def build_dataloader(
@@ -271,35 +290,38 @@ def build_dataloader(
     batch_size: int = 4,
     workers: int = 4,
     val_fraction: float = 0.1,
+    test_fraction: float = 0.15,
     seed: int = 0,
     force_download: bool = False,
-) -> tuple[DataLoader, DataLoader]:
-    """Build train and validation DataLoaders, optionally combining multiple datasets.
+) -> tuple[DataLoader, DataLoader, DataLoader | None]:
+    """Build train, validation, and optional test DataLoaders.
 
     When *dataset* is a list, each dataset is built independently and the
-    resulting ``Dataset`` objects are concatenated via ``ConcatDataset`` before
-    wrapping in ``DataLoader``.  All datasets must share the same views and task.
+    resulting ``Dataset`` objects are concatenated via ``ConcatDataset``.
+    All datasets must share the same views and task.
 
-    For multi-dataset runs, if *data_dir* is provided it is treated as the
-    parent directory containing per-dataset sub-directories (``acdc/``,
-    ``mnms/``, ``mnms2/``, …), matching the layout of
-    ``lib.dataset_downloader.DATA_DIR``.
+    A held-out test loader is returned for ACDC (where we control the split).
+    Datasets with pre-defined splits (M&Ms, M&Ms2, Landmark) return ``None``
+    for the test loader — use the validation set as the held-out test in those
+    cases, or supply a separate labelled test directory via ``data_dir``.
 
     Args:
-        dataset: Dataset name or list of dataset names
-            (e.g. ``"ACDC"`` or ``["ACDC", "M&Ms"]``).
-        views: View names to load (e.g. ``["sax"]`` or ``["sax", "lax_4c"]``).
+        dataset: Dataset name or list of dataset names.
+        views: View names to load (e.g. ``["sax"]``).
         data_dir: Local dataset root (or parent root for multi-dataset), or
             None to auto-download each dataset.
         patch_size: Primary spatial patch size from the student config.
         task: Task type — determines dataset class and label format.
         batch_size: Samples per training batch.
         workers: Number of DataLoader worker processes.
-        val_fraction: Fraction of patients reserved for validation (ACDC only).
-        seed: Random seed for the train/val split (ACDC only).
+        val_fraction: Fraction of non-test patients reserved for validation.
+        test_fraction: Fraction of all patients held out as unbiased test set
+            (ACDC only; set to 0 to disable).
+        seed: Random seed for the train/val/test split (ACDC only).
+        force_download: If True, re-download datasets even if already cached.
 
     Returns:
-        Tuple of (train_loader, val_loader).
+        Tuple of ``(train_loader, val_loader, test_loader_or_None)``.
     """
     task = Task(task)
     datasets = [dataset] if isinstance(dataset, Datasets) else list(dataset)
@@ -307,20 +329,25 @@ def build_dataloader(
 
     all_train: list[Dataset] = []
     all_val: list[Dataset] = []
+    all_test: list[Dataset] = []
+
     for ds_name in datasets:
-        train_ds, val_ds = _build_single_datasets(
+        train_ds, val_ds, test_ds = _build_single_datasets(
             dataset=ds_name,
             views=views,
             data_dir=data_dir,
             patch_size=patch_size,
             task=task,
             val_fraction=val_fraction,
+            test_fraction=test_fraction,
             seed=seed,
             is_multi=is_multi,
             force_download=force_download,
         )
         all_train.append(train_ds)
         all_val.append(val_ds)
+        if test_ds is not None:
+            all_test.append(test_ds)
 
     if is_multi:
         logger.info(f"Combined datasets: {datasets} — concatenating splits")
@@ -328,19 +355,22 @@ def build_dataloader(
     train_combined: Dataset = ConcatDataset(all_train) if is_multi else all_train[0]
     val_combined: Dataset = ConcatDataset(all_val) if is_multi else all_val[0]
 
-    train_loader = DataLoader(
-        train_combined,
-        batch_size=batch_size,
-        shuffle=True,
-        num_workers=workers,
-        pin_memory=True,
-        drop_last=True,
-    )
-    val_loader = DataLoader(
-        val_combined,
-        batch_size=1,
-        shuffle=False,
-        num_workers=workers,
-        pin_memory=True,
-    )
-    return train_loader, val_loader
+    def _make_loader(ds: Dataset, shuffle: bool, bs: int) -> DataLoader:
+        return DataLoader(
+            ds,
+            batch_size=bs,
+            shuffle=shuffle,
+            num_workers=workers,
+            pin_memory=True,
+            drop_last=shuffle,
+        )
+
+    train_loader = _make_loader(train_combined, shuffle=True, bs=batch_size)
+    val_loader = _make_loader(val_combined, shuffle=False, bs=1)
+    test_loader: DataLoader | None = None
+
+    if all_test:
+        test_combined: Dataset = ConcatDataset(all_test) if len(all_test) > 1 else all_test[0]
+        test_loader = _make_loader(test_combined, shuffle=False, bs=1)
+
+    return train_loader, val_loader, test_loader
