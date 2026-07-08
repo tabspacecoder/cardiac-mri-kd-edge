@@ -44,6 +44,15 @@ def parse_args() -> argparse.Namespace:
         default=Path("./output/all_results.xlsx"),
         help="Output Excel file path",
     )
+    parser.add_argument(
+        "--run-glob",
+        type=str,
+        default="run_*",
+        help="Glob pattern (relative to --experiments-dir) selecting which "
+             "run_* directories to merge. Pass a single run's directory name "
+             "(e.g. run_acdc_tiny_seed0) to build a per-experiment workbook "
+             "instead of merging every run.",
+    )
     return parser.parse_args()
 
 
@@ -68,13 +77,13 @@ def main() -> None:
     """Collect all per-run CSVs and merge into one Excel workbook."""
     args = parse_args()
 
-    eval_csvs = sorted(args.experiments_dir.glob("run_*/eval_*/results/eval_summary.csv"))
+    eval_csvs = sorted(args.experiments_dir.glob(f"{args.run_glob}/eval_*/results/eval_summary.csv"))
     if not eval_csvs:
-        eval_csvs = sorted(args.experiments_dir.glob("run_*/results/eval_summary.csv"))
+        eval_csvs = sorted(args.experiments_dir.glob(f"{args.run_glob}/results/eval_summary.csv"))
 
-    timing_csvs = sorted(args.experiments_dir.glob("run_*/eval_*/results/timing_summary.csv"))
+    timing_csvs = sorted(args.experiments_dir.glob(f"{args.run_glob}/eval_*/results/timing_summary.csv"))
     if not timing_csvs:
-        timing_csvs = sorted(args.experiments_dir.glob("run_*/results/timing_summary.csv"))
+        timing_csvs = sorted(args.experiments_dir.glob(f"{args.run_glob}/results/timing_summary.csv"))
 
     if not eval_csvs and not timing_csvs:
         print(f"No CSVs found under {args.experiments_dir}")
