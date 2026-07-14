@@ -38,6 +38,59 @@ echo ""
 
 MODEL_NUM=0
 
+
+for PRESET in "${PRESETS[@]}"; do
+    for SEED in "${SEEDS[@]}"; do
+        MODEL_NUM=$(( MODEL_NUM + 1 ))
+
+        RUN_DIR="$BASE_OUTPUT/run_${DATASETS[0]}_${DATASETS[1]}_${DATASETS[2]}_${PRESET}_seed${SEED}"
+        CHECKPOINT="$RUN_DIR/best_model.pt"
+        EVAL_DIR="$RUN_DIR/eval_${DATASETS[0]}_${DATASETS[1]}_${DATASETS[2]}"
+        uv run python main.py \
+            --dataset "${DATASETS[0]}" \
+            --dataset "${DATASETS[1]}" \
+            --dataset "${DATASETS[2]}" \
+            --preset  "$PRESET"  \
+            --epochs     "$EPOCHS"     \
+            --batch-size "$BATCH_SIZE" \
+            --output-dir "$RUN_DIR"
+
+        # ── Evaluate (Dice / HD95 / EF-MAE) ───────────────────────────────
+        echo "  → Evaluating on ${DATASETS[0]}, ${DATASETS[1]}, ${DATASETS[2]} …"
+        uv run python evaluate.py \
+            --dataset "${DATASETS[0]}" \
+            --dataset "${DATASETS[1]}" \
+            --dataset "${DATASETS[2]}" \
+            --preset     "$PRESET"    \
+            --checkpoint "$CHECKPOINT" \
+            --output-dir "$EVAL_DIR"
+        echo "  ✓ Metrics → $EVAL_DIR/results/eval_summary.csv"
+
+        # ── Time inference ─────────────────────────────────────────────────
+        echo "  → Timing inference on ${DATASETS[0]}, ${DATASETS[1]}, ${DATASETS[2]} …"
+        uv run python time_inference.py \
+            --dataset "${DATASETS[0]}" \
+            --dataset "${DATASETS[1]}" \
+            --dataset "${DATASETS[2]}" \
+            --preset     "$PRESET"     \
+            --checkpoint "$CHECKPOINT" \
+            --batch-size 1             \
+            --output-dir "$EVAL_DIR"
+        echo "  ✓ Timing → $EVAL_DIR/results/timing_summary.csv"
+        # ── Build this experiment's own Excel workbook and upload it ────────
+        TIMESTAMP=$(date +%Y%m%d-%H%M%S)
+        RUN_EXCEL="$RUN_DIR/kd_${DATASETS[0]}_${DATASETS[1]}_${DATASETS[2]}_${PRESET}_seed${SEED}_${TIMESTAMP}.xlsx"
+        echo "  → Building workbook for this experiment …"
+        uv run python merge_results.py \
+            --experiments-dir "$BASE_OUTPUT" \
+            --run-glob        "run_${DATASETS[0]}_${DATASETS[1]}_${DATASETS[2]}_${PRESET}_seed${SEED}" \
+            --output          "$RUN_EXCEL"
+        echo "  ✓ Workbook → $RUN_EXCEL"
+
+        upload_to_drive "$RUN_EXCEL"
+    done
+done
+
 for DATASET in "${DATASETS[@]}"; do
     for PRESET in "${PRESETS[@]}"; do
         for SEED in "${SEEDS[@]}"; do
