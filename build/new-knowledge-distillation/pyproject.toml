@@ -1,0 +1,47 @@
+[project]
+name = "knowledge-distillation"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+requires-python = ">=3.14"
+dependencies = [
+    "cinema @ git+https://github.com/mathpluscode/CineMA.git",
+    "monai>=1.4.0",
+    "safetensors>=0.4.3",
+    "tqdm>=4.67.0",
+    "pandas>=2.2.0",
+    "omegaconf>=2.3.0",
+    "torch>=2.10.0",
+    "timm>=1.0.26",
+    "einops>=0.8.2",
+    "simpleitk>=2.5.3",
+    "matplotlib>=3.10.8",
+]
+
+[project.urls]
+Repository = "https://gitlab.computing.dcu.ie/mugunth.jangamasamudramchandirasekaran2/2026-mcm-medical-imaging/-/tree/master?ref_type=heads"
+Documentation = "https://gitlab.computing.dcu.ie/mugunth.jangamasamudramchandirasekaran2/2026-mcm-medical-imaging/-/tree/master/docs?ref_type=heads"
+
+
+[project.optional-dependencies]
+download = [
+    "huggingface_hub>=1.7.2",
+    "kagglehub>=1.0.0",
+]
+
+[dependency-groups]
+dev = [
+    "ruff>=0.15.7",
+]
+
+[tool.ruff.lint]
+select = [
+    "E",    # pycodestyle errors
+    "W",    # pycodestyle warnings
+    "F",    # pyflakes
+    "I",    # isort
+    "D",    # pydocstyle (docstring conventions)
+]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"  # enforces Google docstring style natively
