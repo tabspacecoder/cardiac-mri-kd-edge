@@ -26,6 +26,7 @@ class RunConfig:
     download: bool
 
     # ---- Student ----
+    architecture: str
     preset: str
 
     # ---- Training ----
@@ -35,6 +36,7 @@ class RunConfig:
     workers: int
     eval_interval: int
     no_distill: bool
+    lazy_teachers: bool
 
     # ---- Loss weights ----
     alpha_skip: float
@@ -112,6 +114,18 @@ def parse_args() -> RunConfig:
 
     # ---- Student preset ----
     parser.add_argument(
+        "--architecture",
+        type=str,
+        default="convunetr",
+        choices=["convunetr", "unet"],
+        help="Student architecture: 'convunetr' is the hybrid ViT-bottleneck "
+             "student (src.student, supports full 5-term distillation); "
+             "'unet' is the pure-CNN Setup V4 baseline (src.student_unet, no "
+             "transformer — only skip-connection, response, and task loss "
+             "apply; block/attention distillation are inapplicable and are "
+             "disabled automatically regardless of alpha_block/alpha_attn).",
+    )
+    parser.add_argument(
         "--preset",
         type=str,
         default="tiny",
@@ -155,6 +169,16 @@ def parse_args() -> RunConfig:
         action="store_true",
         help="Disable all KD losses and train with task loss only (baseline mode)",
     )
+    parser.add_argument(
+        "--lazy-teachers",
+        action="store_true",
+        help="Multi-dataset ('combined') training only: keep only ONE teacher "
+             "resident on the GPU at a time, swapping it to/from CPU as batches "
+             "from different datasets come up, instead of holding all teachers "
+             "on the GPU simultaneously. Cuts peak teacher memory from Nx to 1x "
+             "at the cost of extra CPU<->GPU transfers — use this if combined "
+             "training runs out of GPU memory. No effect on single-dataset runs.",
+    )
 
     # ---- Loss weights ----
     parser.add_argument(
@@ -166,9 +190,10 @@ def parse_args() -> RunConfig:
     parser.add_argument(
         "--alpha-block",
         type=float,
-        default=0.0,
+        default=1.0,
         help="Weight for per-block transformer feature distillation loss. "
-             "Disabled by default (0.0); set >0 to enable.",
+             "Enabled by default — cheap (reuses forward-pass outputs already "
+             "computed); set to 0 to disable.",
     )
     parser.add_argument(
         "--alpha-attn",
@@ -176,10 +201,11 @@ def parse_args() -> RunConfig:
         default=0.0,
         help="Weight for attention map distillation loss. Disabled by default "
              "(0.0): enabling it monkey-patches Attention.forward to recompute "
-             "the full Q.K matrix on every step for both models, roughly "
-             "doubling encoder cost — very slow against a large ViT teacher on "
-             "3D SAX volumes. Set >0 only if you specifically need "
-             "attention-map distillation.",
+             "the full Q.K matrix on every step for both models. Measured at "
+             "~173s/it on this setup (~4 days/model over 50 epochs) vs a much "
+             "faster baseline with it off — too slow for a multi-model sweep. "
+             "Set >0 only if you specifically need attention-map distillation "
+             "and can afford the runtime.",
     )
     parser.add_argument(
         "--alpha-resp",
@@ -217,6 +243,7 @@ def parse_args() -> RunConfig:
         run_seed=ns.run_seed,
         data_dir=ns.data_dir,
         download=ns.download,
+        architecture=ns.architecture,
         preset=ns.preset,
         epochs=ns.epochs,
         batch_size=ns.batch_size,
@@ -224,6 +251,7 @@ def parse_args() -> RunConfig:
         workers=ns.workers,
         eval_interval=ns.eval_interval,
         no_distill=ns.no_distill,
+        lazy_teachers=ns.lazy_teachers,
         alpha_skip=ns.alpha_skip,
         alpha_block=ns.alpha_block,
         alpha_attn=ns.alpha_attn,

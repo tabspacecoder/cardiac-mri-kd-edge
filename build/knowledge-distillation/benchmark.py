@@ -27,6 +27,7 @@ from torch import nn
 from src.constants import Datasets, Task, View
 from src.datasets import build_dataloader
 from src.student import build_student
+from src.student_unet import build_unet_student
 from src.teacher import load_teacher
 
 logger = get_logger(__name__)
@@ -226,6 +227,15 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--seed", type=int, default=0, choices=[0, 1, 2])
     parser.add_argument("--preset", type=str, default="tiny", choices=["tiny", "small"])
     parser.add_argument(
+        "--architecture",
+        type=str,
+        default="convunetr",
+        choices=["convunetr", "unet"],
+        help="Student architecture to benchmark: 'convunetr' (hybrid ViT-bottleneck "
+             "student, src.student) or 'unet' (pure-CNN Setup V4 baseline, "
+             "src.student_unet).",
+    )
+    parser.add_argument(
         "--checkpoint",
         type=Path,
         default=None,
@@ -253,13 +263,21 @@ def main() -> None:
     logger.info("Loading teacher …")
     teacher = load_teacher(args.dataset, args.view, task=Task.SEGMENTATION, seed=args.seed)
 
-    logger.info(f"Building student (preset={args.preset}) …")
-    student, student_config = build_student(
-        dataset=args.dataset,
-        views=views,
-        preset=args.preset,
-        task=Task.SEGMENTATION,
-    )
+    logger.info(f"Building student (architecture={args.architecture}, preset={args.preset}) …")
+    if args.architecture == "unet":
+        student, student_config = build_unet_student(
+            dataset=args.dataset,
+            views=views,
+            preset=args.preset,
+            task=Task.SEGMENTATION,
+        )
+    else:
+        student, student_config = build_student(
+            dataset=args.dataset,
+            views=views,
+            preset=args.preset,
+            task=Task.SEGMENTATION,
+        )
 
     if args.checkpoint is not None:
         logger.info(f"Loading student weights from {args.checkpoint}")

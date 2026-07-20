@@ -11,7 +11,9 @@ from cinema.log import get_logger
 from src.constants import Datasets, Task, View
 from src.datasets import build_dataloader
 from src.evaluate import evaluate_model, export_results, print_comparison
+from src.run_io import load_split_seed
 from src.student import build_student
+from src.student_unet import build_unet_student
 from src.teacher import load_teacher
 
 logger = get_logger(__name__)
@@ -45,6 +47,15 @@ def parse_args() -> argparse.Namespace:
         default=0,
         choices=[0, 1, 2],
         help="Teacher checkpoint seed",
+    )
+    parser.add_argument(
+        "--architecture",
+        type=str,
+        default="convunetr",
+        choices=["convunetr", "unet"],
+        help="Student architecture the checkpoint was trained with: 'convunetr' "
+             "(hybrid ViT-bottleneck student, src.student) or 'unet' (pure-CNN "
+             "Setup V4 baseline, src.student_unet).",
     )
     parser.add_argument(
         "--preset",
@@ -108,13 +119,21 @@ def main() -> None:
     teacher = load_teacher(args.dataset, args.view, task=Task.SEGMENTATION, seed=args.seed)
     teacher = teacher.to(device)
 
-    logger.info(f"Building student (preset={args.preset})")
-    student, student_config = build_student(
-        dataset=args.dataset,
-        views=views,
-        preset=args.preset,
-        task=Task.SEGMENTATION,
-    )
+    logger.info(f"Building student (architecture={args.architecture}, preset={args.preset})")
+    if args.architecture == "unet":
+        student, student_config = build_unet_student(
+            dataset=args.dataset,
+            views=views,
+            preset=args.preset,
+            task=Task.SEGMENTATION,
+        )
+    else:
+        student, student_config = build_student(
+            dataset=args.dataset,
+            views=views,
+            preset=args.preset,
+            task=Task.SEGMENTATION,
+        )
 
     if args.checkpoint is not None:
         logger.info(f"Loading student weights from {args.checkpoint}")
@@ -128,6 +147,9 @@ def main() -> None:
     primary_data_cfg = student_config.data.sax if args.view == View.SAX else student_config.data.lax
     patch_size = tuple(primary_data_cfg.patch_size)
 
+    split_seed = load_split_seed(args.checkpoint)
+    logger.info(f"Using split seed {split_seed} (recovered from run_config.json)")
+
     logger.info("Building DataLoader …")
     _, val_loader, test_loader = build_dataloader(
         dataset=[args.dataset],
@@ -137,6 +159,7 @@ def main() -> None:
         task=Task.SEGMENTATION,
         batch_size=1,
         workers=args.workers,
+        seed=split_seed,
         force_download=False,
     )
 

@@ -374,3 +374,83 @@ def build_dataloader(
         test_loader = _make_loader(test_combined, shuffle=False, bs=1)
 
     return train_loader, val_loader, test_loader
+
+
+def build_multi_teacher_dataloaders(
+    datasets: list[Datasets],
+    views: list[str],
+    data_dir: str | Path | None,
+    patch_size: tuple[int, ...],
+    task: str = Task.SEGMENTATION,
+    batch_size: int = 4,
+    workers: int = 4,
+    val_fraction: float = 0.1,
+    test_fraction: float = 0.15,
+    seed: int = 0,
+    force_download: bool = False,
+) -> tuple[dict[Datasets, DataLoader], DataLoader]:
+    """Build one train DataLoader per dataset (kept separate) plus one combined val loader.
+
+    Combined ("multi-dataset") training must distil each sample against the
+    teacher actually fine-tuned for its dataset — a single shared teacher is
+    architecturally wrong for domains it was never fine-tuned on. Batches
+    must therefore stay single-dataset so the caller can pick the matching
+    teacher per batch; this is why train loaders are returned per-dataset
+    rather than concatenated. Validation only evaluates the student (no
+    teacher forward pass), so it's safe to concatenate for a combined score.
+
+    Args:
+        datasets: Datasets to build loaders for (each gets its own teacher).
+        views: View names to load (e.g. ``["sax"]``).
+        data_dir: Local dataset root (or parent root for multi-dataset), or
+            None to auto-download each dataset.
+        patch_size: Primary spatial patch size from the student config.
+        task: Task type — determines dataset class and label format.
+        batch_size: Samples per training batch.
+        workers: Number of DataLoader worker processes.
+        val_fraction: Fraction of non-test patients reserved for validation.
+        test_fraction: Fraction of all patients held out as unbiased test set
+            (ACDC only; set to 0 to disable).
+        seed: Random seed for the train/val/test split (ACDC only) — must
+            match the seed used everywhere else for this run.
+        force_download: If True, re-download datasets even if already cached.
+
+    Returns:
+        Tuple of ``(train_loaders_by_dataset, combined_val_loader)``.
+    """
+    task = Task(task)
+    is_multi = len(datasets) > 1
+
+    train_loaders: dict[Datasets, DataLoader] = {}
+    all_val: list[Dataset] = []
+
+    for ds_name in datasets:
+        train_ds, val_ds, _ = _build_single_datasets(
+            dataset=ds_name,
+            views=views,
+            data_dir=data_dir,
+            patch_size=patch_size,
+            task=task,
+            val_fraction=val_fraction,
+            test_fraction=test_fraction,
+            seed=seed,
+            is_multi=is_multi,
+            force_download=force_download,
+        )
+        train_loaders[ds_name] = DataLoader(
+            train_ds,
+            batch_size=batch_size,
+            shuffle=True,
+            num_workers=workers,
+            pin_memory=True,
+            drop_last=True,
+        )
+        all_val.append(val_ds)
+
+    logger.info(f"Multi-teacher combined training: {datasets} — {len(train_loaders)} per-dataset train loaders")
+
+    val_combined: Dataset = ConcatDataset(all_val) if len(all_val) > 1 else all_val[0]
+    val_loader = DataLoader(
+        val_combined, batch_size=1, shuffle=False, num_workers=workers, pin_memory=True
+    )
+    return train_loaders, val_loader
