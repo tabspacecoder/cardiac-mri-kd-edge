@@ -56,6 +56,13 @@ def evaluate_model(
             - ``hd95_macro``: mean HD95 over non-background classes.
             - ``ef_mae``: EF MAE in percentage points, or ``nan`` if skipped.
     """
+    if class_names is None:
+        class_names = (
+            CLASS_NAMES[:num_classes]
+            if num_classes <= len(CLASS_NAMES)
+            else [str(i) for i in range(num_classes)]
+        )
+
     model.eval()
 
     dice_metric = DiceMetric(
@@ -68,12 +75,24 @@ def evaluate_model(
     lv_pred: list[float] = []
     lv_gt: list[float] = []
 
+    # Per-class score/label lists for AUROC — stored as separate 1-D float32
+    # arrays to avoid accumulating a single (N, C) matrix across all batches
+    auroc_scores: list[list[np.ndarray]] = [[] for _ in range(num_classes)]
+    auroc_labels: list[list[np.ndarray]] = [[] for _ in range(num_classes)]
+
     with torch.no_grad():
         for image_dict, label_dict in tqdm(val_loader, desc=f"Evaluating ({view})", leave=False):
             image_dict = {k: v.to(device) for k, v in image_dict.items()}
             targets = label_dict[view].to(device)
 
-            logits = model(image_dict)[view]
+            logits: Tensor = model(image_dict)[view]
+
+            model_classes = logits.shape[1]
+            if model_classes != num_classes:
+                raise ValueError(
+                    f"Model output has {model_classes} classes but num_classes={num_classes}. "
+                    "Pass the correct num_classes to evaluate_model()."
+                )
 
             if targets.dim() == logits.dim():
                 targets = targets.squeeze(1)  # (B, *spatial)
@@ -149,14 +168,19 @@ def print_comparison(
     teacher_metrics: dict[str, float | list[float]],
     student_metrics: dict[str, float | list[float]],
     num_classes: int = 4,
-) -> None:
+) -> dict[str, dict[str, float | list[float]]]:
     """Print a formatted comparison table of teacher vs student metrics.
 
     Args:
         teacher_metrics: Metrics dict from :func:`evaluate_model` for teacher.
         student_metrics: Metrics dict from :func:`evaluate_model` for student.
         num_classes: Number of segmentation classes.
+
+    Returns:
+        Dictionary with ``"teacher"`` and ``"student"`` metric dicts.
     """
+    class_names: list[str] = student_metrics.get("class_names", CLASS_NAMES[:num_classes])
+    num_classes = len(class_names)
     col_w = 12
 
     def fmt(v: float) -> str:
