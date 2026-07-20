@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 import SimpleITK as sitk  # noqa: N813
 import torch
-from monai.transforms import Compose, ScaleIntensityd, SpatialPadd
+from monai.transforms import Compose, ResizeWithPadOrCropd, ScaleIntensityd
 from torch.utils.data import Dataset
 
 
@@ -53,7 +53,7 @@ class MnMsDataset(Dataset):
 
         self.transform = Compose([
             ScaleIntensityd(keys="sax"),
-            SpatialPadd(keys=["sax", "label"], spatial_size=patch_size, method="end"),
+            ResizeWithPadOrCropd(keys=["sax", "label"], spatial_size=patch_size),
         ])
 
     def __len__(self) -> int:

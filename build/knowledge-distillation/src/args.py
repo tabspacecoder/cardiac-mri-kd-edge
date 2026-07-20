@@ -1,5 +1,7 @@
 """Argument parsing and typed config for the knowledge distillation pipeline."""
 
+from __future__ import annotations
+
 import argparse
 from dataclasses import dataclass
 from pathlib import Path
@@ -19,10 +21,12 @@ class RunConfig:
     task: Task
     views: list[View]
     seed: int
+    run_seed: int
     data_dir: Path | None
     download: bool
 
     # ---- Student ----
+    architecture: str
     preset: str
 
     # ---- Training ----
@@ -31,6 +35,8 @@ class RunConfig:
     lr: float
     workers: int
     eval_interval: int
+    no_distill: bool
+    lazy_teachers: bool
 
     # ---- Loss weights ----
     alpha_skip: float
@@ -87,11 +93,18 @@ def parse_args() -> RunConfig:
         help="Teacher model seed (selects which fine-tuned checkpoint to load)",
     )
     parser.add_argument(
+        "--run-seed",
+        type=int,
+        default=42,
+        help="Global RNG seed for training (Python/NumPy/PyTorch). "
+             "Controls data splits and weight initialisation.",
+    )
+    parser.add_argument(
         "--data-dir",
         type=Path,
         default=None,
         help="Root directory for pre-processed NIfTI files. "
-        "If omitted, data is downloaded from HuggingFace.",
+             "If omitted, data is downloaded from HuggingFace.",
     )
     parser.add_argument(
         "--download",
@@ -100,6 +113,18 @@ def parse_args() -> RunConfig:
     )
 
     # ---- Student preset ----
+    parser.add_argument(
+        "--architecture",
+        type=str,
+        default="convunetr",
+        choices=["convunetr", "unet"],
+        help="Student architecture: 'convunetr' is the hybrid ViT-bottleneck "
+             "student (src.student, supports full 5-term distillation); "
+             "'unet' is the pure-CNN Setup V4 baseline (src.student_unet, no "
+             "transformer — only skip-connection, response, and task loss "
+             "apply; block/attention distillation are inapplicable and are "
+             "disabled automatically regardless of alpha_block/alpha_attn).",
+    )
     parser.add_argument(
         "--preset",
         type=str,
@@ -139,6 +164,21 @@ def parse_args() -> RunConfig:
         default=5,
         help="Run validation every N epochs",
     )
+    parser.add_argument(
+        "--no-distill",
+        action="store_true",
+        help="Disable all KD losses and train with task loss only (baseline mode)",
+    )
+    parser.add_argument(
+        "--lazy-teachers",
+        action="store_true",
+        help="Multi-dataset ('combined') training only: keep only ONE teacher "
+             "resident on the GPU at a time, swapping it to/from CPU as batches "
+             "from different datasets come up, instead of holding all teachers "
+             "on the GPU simultaneously. Cuts peak teacher memory from Nx to 1x "
+             "at the cost of extra CPU<->GPU transfers — use this if combined "
+             "training runs out of GPU memory. No effect on single-dataset runs.",
+    )
 
     # ---- Loss weights ----
     parser.add_argument(
@@ -151,13 +191,21 @@ def parse_args() -> RunConfig:
         "--alpha-block",
         type=float,
         default=1.0,
-        help="Weight for per-block transformer feature distillation loss",
+        help="Weight for per-block transformer feature distillation loss. "
+             "Enabled by default — cheap (reuses forward-pass outputs already "
+             "computed); set to 0 to disable.",
     )
     parser.add_argument(
         "--alpha-attn",
         type=float,
-        default=0.5,
-        help="Weight for attention map distillation loss",
+        default=0.0,
+        help="Weight for attention map distillation loss. Disabled by default "
+             "(0.0): enabling it monkey-patches Attention.forward to recompute "
+             "the full Q.K matrix on every step for both models. Measured at "
+             "~173s/it on this setup (~4 days/model over 50 epochs) vs a much "
+             "faster baseline with it off — too slow for a multi-model sweep. "
+             "Set >0 only if you specifically need attention-map distillation "
+             "and can afford the runtime.",
     )
     parser.add_argument(
         "--alpha-resp",
@@ -192,14 +240,18 @@ def parse_args() -> RunConfig:
         task=ns.task,
         views=ns.views,
         seed=ns.seed,
+        run_seed=ns.run_seed,
         data_dir=ns.data_dir,
         download=ns.download,
+        architecture=ns.architecture,
         preset=ns.preset,
         epochs=ns.epochs,
         batch_size=ns.batch_size,
         lr=ns.lr,
         workers=ns.workers,
         eval_interval=ns.eval_interval,
+        no_distill=ns.no_distill,
+        lazy_teachers=ns.lazy_teachers,
         alpha_skip=ns.alpha_skip,
         alpha_block=ns.alpha_block,
         alpha_attn=ns.alpha_attn,
