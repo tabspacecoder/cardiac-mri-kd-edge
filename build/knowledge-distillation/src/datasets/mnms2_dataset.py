@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 import SimpleITK as sitk  # noqa: N813
 import torch
-from monai.transforms import Compose, ScaleIntensityd, SpatialPadd
+from monai.transforms import Compose, ResizeWithPadOrCropd, ScaleIntensityd
 from torch.utils.data import Dataset
 
 
@@ -77,12 +77,12 @@ class MnMs2Dataset(Dataset):
         if "sax" in views:
             self.sax_transform = Compose([
                 ScaleIntensityd(keys="sax"),
-                SpatialPadd(keys=["sax", "sax_label"], spatial_size=patch_size_sax, method="end"),
+                ResizeWithPadOrCropd(keys=["sax", "sax_label"], spatial_size=patch_size_sax),
             ])
         if "lax_4c" in views:
             self.lax_transform = Compose([
                 ScaleIntensityd(keys="lax_4c"),
-                SpatialPadd(keys=["lax_4c", "lax_4c_label"], spatial_size=patch_size_lax, method="end"),
+                ResizeWithPadOrCropd(keys=["lax_4c", "lax_4c_label"], spatial_size=patch_size_lax),
             ])
 
     def __len__(self) -> int:
